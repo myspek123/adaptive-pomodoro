@@ -549,7 +549,8 @@ function drawTimeline(box, days, windows, blocks, plans) {
   }
   const band = 26;
   const activeCount = rows.filter((r) => r.active).length;
-  const hourH = Math.min(150, Math.max(24, (height - header - band * (rows.length - activeCount)) / activeCount));
+  const availableHour = Math.max(24, (height - header - band * (rows.length - activeCount)) / activeCount);
+  const hourH = days.length === 1 ? availableHour : Math.min(150, availableHour);
   let y = header;
   for (const row of rows) { row.top = y; y += row.active ? hourH : band; }
   const yOf = (offset) => {
@@ -580,26 +581,31 @@ function drawTimeline(box, days, windows, blocks, plans) {
       parts.push(`<div class="day-head ${day === today() ? "today" : ""}" data-day="${day}" style="left:${x0}px;width:${column}px;top:4px">${label}</div>`);
     }
     const begin = windows[i][0];
-    const left = x0 + 3;
-    const w = column - 6;
+    const events = [];
+    const addEvent = (start, end, minimum, render) => {
+      const height = Math.min(y - header, Math.max(minimum, end - start));
+      const top = Math.min(start, y - height);
+      events.push({ top, bottom: top + height, height, render });
+    };
     for (const plan of plans[i]) {
       const cat = categoryRow(plan.category);
       const top = yOf(plan.start - begin);
       const bottom = yOf(plan.start + plan.duration - begin);
-      parts.push(`<div class="plan-block" data-plan-edit="${esc(plan.id)}" title="Planned · ${esc(plan.task || "Focus block")} · ${hhmm(plan.start)}"
-        style="left:${left}px;width:${w}px;top:${top}px;height:${bottom - top}px;border-color:${esc(cat.color)};color:${esc(cat.color)}">Planned · ${esc(plan.task || "Focus block")}</div>`);
+      addEvent(top, bottom, 26, (left, w, top, height) =>
+        parts.push(`<div class="plan-block" data-plan-edit="${esc(plan.id)}" title="Planned · ${esc(plan.task || "Focus block")} · ${hhmm(plan.start)}"
+        style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;border-color:${esc(cat.color)};color:${esc(cat.color)}">Planned · ${esc(plan.task || "Focus block")}</div>`));
     }
     const sessions = new Map();
     for (const block of blocks[i]) {
       const { kind, row } = block;
-      const color = categoryRow(row.category).color;
       const top = yOf(block.start - begin);
-      const bottom = Math.max(yOf(block.end - begin), top + (kind === "break" ? 22 : 3));
+      const bottom = yOf(block.end - begin);
       const when = `${hhmm(block.start)}–${hhmm(block.end)}`;
       const length = focusText(block.end - block.start);
       if (kind === "break") {
-        parts.push(`<div class="break-block" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
-          style="left:${left + 10}px;width:${w - 10}px;top:${top + 1}px;height:${bottom - top - 2}px;line-height:${bottom - top - 6}px">Break ${length}  ${when}</div>`);
+        addEvent(top, bottom, 26, (left, w, top, height) =>
+          parts.push(`<div class="break-block" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
+          style="left:${left}px;width:${w}px;top:${top}px;height:${height}px">Break ${length} · ${when}</div>`));
         continue;
       }
       if (!sessions.has(row.id)) sessions.set(row.id, { row, top, bottom, paused: 0, marks: [] });
@@ -615,14 +621,35 @@ function drawTimeline(box, days, windows, blocks, plans) {
       const cat = categoryRow(row.category);
       const span = `${hhmm(row.start)}–${hhmm(row.end)}`;
       const detail = `${span} · ${focusText(row.actual)}${paused ? ` · paused ${focusText(paused)}` : ""}`;
-      const tall = bottom - top >= 44;
-      parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(row.task || "Untitled focus")} · ${detail} · ${esc(cat.name)}"
-        style="left:${left}px;width:${w}px;top:${top}px;height:${bottom - top}px;background:${esc(cat.color)}">
-        ${tall ? `<div class="t">${esc(row.task || "Untitled focus")}</div><div class="l">${detail}</div><div class="l">${esc(cat.name)}</div>`
-          : `<div class="l">${hhmm(row.start)}  ${esc(row.task || "Untitled focus")}</div>`}</div>`);
-      for (const [a, b] of marks) {
-        parts.push(`<div class="pause-mark" style="left:${left}px;top:${a}px;height:${b - a}px;background:${shade(cat.color)}"></div>`);
+      addEvent(top, bottom, 44, (left, w, displayTop, height) => {
+        parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(row.task || "Untitled focus")} · ${detail} · ${esc(cat.name)}"
+          style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;background:${esc(cat.color)}">
+          <div class="t">${esc(row.task || "Untitled focus")}</div><div class="l">${detail}</div>
+          ${height >= 62 ? `<div class="l">${esc(cat.name)}</div>` : ""}</div>`);
+        for (const [a, b] of marks) {
+          parts.push(`<div class="pause-mark" style="left:${left}px;top:${a}px;height:${b - a}px;background:${shade(cat.color)}"></div>`);
+        }
+      });
+    }
+    // Give overlapping display blocks separate lanes, including closely spaced short sessions.
+    events.sort((a, b) => a.top - b.top || b.height - a.height);
+    for (let first = 0; first < events.length;) {
+      const lanes = [];
+      let end = first;
+      let groupBottom = events[first].bottom;
+      do {
+        const event = events[end++];
+        const freeLane = lanes.findIndex((bottom) => bottom <= event.top);
+        event.lane = freeLane < 0 ? lanes.length : freeLane;
+        lanes[event.lane] = event.bottom;
+        groupBottom = Math.max(groupBottom, event.bottom);
+      } while (end < events.length && events[end].top < groupBottom);
+      const laneWidth = column / lanes.length;
+      for (const { lane, top, height, render } of events.slice(first, end)) {
+        const inset = Math.min(3, laneWidth / 4);
+        render(x0 + lane * laneWidth + inset, laneWidth - 2 * inset, top, height);
       }
+      first = end;
     }
     const now = Date.now() / 1000;
     if (now >= windows[i][0] && now < windows[i][1]) {

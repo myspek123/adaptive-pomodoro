@@ -59,6 +59,7 @@ await run(`(() => {
     sessions: [
       s("Math homework", "0", at(0, 8, 10), at(0, 9, 5), [[at(0, 8, 40), at(0, 8, 47)]], [[at(0, 9, 5), at(0, 9, 16)]]),
       s("Biology exam", "1", at(0, 10, 30), at(0, 11, 45), [], [[at(0, 11, 45), at(0, 12, 0)]]),
+      s("Quick review", "2", at(0, 15, 45), at(0, 15, 49), [], [[at(0, 15, 49), at(0, 15, 51)]]),
       s("Essay", "3", at(-1, 20, 15), at(-1, 21, 40)),
       s("Reading", "2", at(-2, 16, 0), at(-2, 16, 50)),
     ],
@@ -103,8 +104,25 @@ for (const page of ["History", "Calendar", "Insights", "Data", "Settings"]) {
 await run(`document.querySelector('[data-page="Calendar"]').click()`);
 await run(`document.querySelector('[data-span="Day"]').click()`);
 await sleep(300);
+const shortSessionFits = `(() => {
+  const block = [...document.querySelectorAll(".timeline .block")].find((item) => item.title.includes("Quick review"));
+  const detail = block?.querySelector(".l");
+  const title = block?.querySelector(".t");
+  if (!detail || !title) return false;
+  const card = block.getBoundingClientRect();
+  const text = detail.getBoundingClientRect();
+  return card.height >= 44 && title.getBoundingClientRect().top >= card.top
+    && text.bottom <= card.bottom && detail.textContent.includes("4 min");
+})()`;
 check(await run(`document.querySelectorAll(".timeline .block").length`) >= 2, "Day view shows the focus blocks");
 check(await run(`document.querySelectorAll(".timeline .break-block").length`) >= 2, "Day view shows the breaks");
+check(await run(shortSessionFits), "Day view keeps a four-minute session's title and duration visible");
+check(await run(`(() => {
+  const box = [...document.querySelectorAll(".timeline .block")].find((item) => item.title.includes("Quick review"));
+  const rest = [...document.querySelectorAll(".timeline .break-block")].find((item) => item.dataset.edit === box.dataset.edit);
+  const a = box.getBoundingClientRect(), b = rest.getBoundingClientRect();
+  return a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+})()`), "A short session and the break beside it don't cover each other's labels");
 check(await run(`document.querySelector(".timeline").getBoundingClientRect().bottom <= innerHeight`), "Day view fits on one screen");
 await shot("4-day");
 await run(`document.querySelector('[data-span="Week"]').click()`);
@@ -133,6 +151,8 @@ for (const page of ["Timer", "Calendar"]) {
   check(await run(`document.documentElement.scrollWidth <= innerWidth + 1`), `${page} has no sideways scroll on a phone`);
   await shot(`6-phone-${page.toLowerCase()}`);
 }
+await run(`document.querySelector('[data-span="Day"]').click()`);
+check(await run(shortSessionFits), "Day view keeps a four-minute session readable on a phone");
 
 check(errors.length === 0, `no browser errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 ws.close();
