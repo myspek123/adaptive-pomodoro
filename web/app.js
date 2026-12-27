@@ -6,12 +6,30 @@ import { ALERT_TONES, alertPreferences, BEEP_SPEEDS, COLORS, normalize, Timer, u
 import { playAlert, unlockAudio } from "./sound.js";
 
 const KEY = "adaptive-pomodoro";
-const THEMES = {
-  Midnight: ["#19192b", "#24243c", "#383956", "#f7f4ff", "#c5c2dd"],
-  Charcoal: ["#191816", "#24221f", "#34302b", "#f3ede4", "#bab0a4"],
-  Forest: ["#171e1a", "#222c25", "#354438", "#edf1e9", "#b4c3b4"],
-  Slate: ["#1a1e23", "#242b33", "#364453", "#edf1f7", "#b3bfce"],
+const FONTS = {
+  Clean: '"Segoe UI", system-ui, sans-serif',
+  Friendly: '"Trebuchet MS", "Segoe UI", sans-serif',
+  Wide: 'Verdana, "Segoe UI", sans-serif',
+  Classic: 'Georgia, "Times New Roman", serif',
+  Coder: 'Consolas, "Cascadia Mono", monospace',
 };
+const DIGITS = { Monospace: 'Consolas, "Cascadia Mono", monospace', "Same as text": "inherit", Bold: '"Arial Black", "Segoe UI", sans-serif' };
+const SIZES = { Small: 14, Medium: 16, Large: 18, "Extra large": 20 };
+const CORNERS = { Sharp: 2, Soft: 8, Round: 16 };
+const look = (bg, panel, line, ink, muted, focus, brk, font = "Clean", size = "Medium", corners = "Soft", digits = "Monospace") =>
+  ({ bg, panel, line, ink, muted, focus, break: brk, font, size, corners, digits });
+const THEMES = {
+  Midnight: look("#19192b", "#24243c", "#383956", "#f7f4ff", "#c5c2dd", "#c5ee89", "#acaeff"),
+  Charcoal: look("#191816", "#24221f", "#34302b", "#f3ede4", "#bab0a4", "#e3ae93", "#b2c7a0"),
+  Forest: look("#171e1a", "#222c25", "#354438", "#edf1e9", "#b4c3b4", "#e3ae93", "#b2c7a0"),
+  Slate: look("#1a1e23", "#242b33", "#364453", "#edf1f7", "#b3bfce", "#e3ae93", "#b2c7a0"),
+  Neon: look("#0d0d14", "#181826", "#2c2c45", "#ffffff", "#b9b9d6", "#39ff88", "#ff4fd8", "Friendly", "Medium", "Round", "Bold"),
+  Ocean: look("#0f1d2b", "#172a3d", "#26415c", "#eaf4ff", "#a9c2da", "#5ce1e6", "#ffcf5c", "Clean", "Medium", "Round"),
+  Sunset: look("#2a1520", "#3a1f2c", "#56303f", "#fff1ea", "#e3bfc4", "#ffb35c", "#c9a2ff", "Friendly", "Medium", "Soft"),
+  Paper: look("#f4f1ea", "#ffffff", "#ddd6c8", "#1e1b16", "#5f574b", "#2f7d4f", "#4b5bd6", "Classic", "Medium", "Sharp", "Same as text"),
+  Mono: look("#111111", "#1c1c1c", "#333333", "#f2f2f2", "#b0b0b0", "#ffffff", "#9a9a9a", "Coder", "Medium", "Sharp"),
+};
+const LOOK_KEYS = ["bg", "panel", "line", "ink", "muted", "focus", "break"];
 const PAUSED = "#e4c078";
 const PAGES = ["Timer", "Calendar", "History", "Settings"];
 const PRIMARY = ["START FOCUS", "PAUSE", "RESUME", "START BREAK"];
@@ -54,24 +72,37 @@ function sound(event, config) {
 }
 
 function categoryRow(id) {
-  return data().categories.find((c) => c.id === id) ?? { id: "", name: "Uncategorized", color: THEMES[settings().theme][4] };
+  return data().categories.find((c) => c.id === id) ?? { id: "", name: "Uncategorized", color: currentLook().muted };
 }
 
 function subjectName(id) {
   return data().subjects.find((subject) => subject.id === id)?.name ?? "";
 }
 
+function sessionTitle(row) {
+  // Subject - Category - Task, for example "Math - Homework - Lesson 11".
+  const category = row.category ? categoryRow(row.category).name : "";
+  return [subjectName(row.subject), category, row.task].filter(Boolean).join(" - ") || "Untitled focus";
+}
+
+function currentLook() {
+  // The chosen template, with any colors or styles the user changed on top.
+  return { ...(THEMES[settings().theme] ?? THEMES.Midnight), ...(settings().look ?? {}) };
+}
+
 function applyTheme() {
-  const [bg, panel, line, ink, muted] = THEMES[settings().theme] ?? THEMES.Midnight;
+  const current = currentLook();
   const root = document.documentElement.style;
-  Object.entries({ bg, panel, line, ink, muted }).forEach(([k, v]) => root.setProperty(`--${k}`, v));
-  root.setProperty("--focus", settings().theme === "Midnight" ? "#c5ee89" : "#e3ae93");
-  root.setProperty("--break", settings().theme === "Midnight" ? "#acaeff" : "#b2c7a0");
-  document.querySelector('meta[name="theme-color"]').content = bg;
+  LOOK_KEYS.forEach((key) => root.setProperty(`--${key}`, current[key]));
+  root.setProperty("--font", FONTS[current.font] ?? FONTS.Clean);
+  root.setProperty("--size", `${SIZES[current.size] ?? 16}px`);
+  root.setProperty("--radius", `${CORNERS[current.corners] ?? 8}px`);
+  root.setProperty("--digits-font", DIGITS[current.digits] ?? DIGITS.Monospace);
+  document.querySelector('meta[name="theme-color"]').content = current.bg;
 }
 
 function shade(color, amount = 0.65) {
-  const bg = THEMES[settings().theme][0];
+  const bg = currentLook().bg;
   const part = (hex, n) => parseInt(hex.slice(n, n + 2), 16);
   return "#" + [1, 3, 5].map((n) => pad(Math.round(part(color, n) + (part(bg, n) - part(color, n)) * amount).toString(16))).join("");
 }
@@ -230,9 +261,8 @@ function paintTimer() {
   document.getElementById("state-label").textContent = label;
   document.getElementById("actions").innerHTML = actions.map((a) =>
     `<button class="btn action" data-action="${a}">${a}</button>`).join("");
-  document.getElementById("session-label").textContent = kind === "focus"
-    ? [details.task, subjectName(details.subject), details.category && categoryRow(details.category).name].filter(Boolean).join(" · ")
-    : "";
+  const named = details.task || details.subject || details.category;
+  document.getElementById("session-label").textContent = kind === "focus" && named ? sessionTitle(details) : "";
 }
 
 // ---------- screen wake lock ----------
@@ -271,13 +301,12 @@ function historyView() {
 
 function sessionCard(row) {
   const cat = categoryRow(row.category);
-  const subject = subjectName(row.subject);
   const day = localDay(row.start);
   const end = localDay(row.end) === day ? hhmm(row.end) : `${fullDate(localDay(row.end))} ${hhmm(row.end)}`;
   return `<div class="card">
     <div class="grow">
-      <div class="title">${esc(row.task || "Untitled focus")}</div>
-      <div><span class="swatch" style="background:${esc(cat.color)}"></span>${fullDate(day)} · ${esc(cat.name)}${subject ? ` · ${esc(subject)}` : ""} · ${row.status[0].toUpperCase() + row.status.slice(1)}</div>
+      <div class="title">${esc(sessionTitle(row))}</div>
+      <div><span class="swatch" style="background:${esc(cat.color)}"></span>${fullDate(day)} · ${row.status[0].toUpperCase() + row.status.slice(1)}</div>
       <div class="muted">${hhmm(row.start)} to ${end} · ${focusText(row.actual)} focused · ${row.pauses.length} pauses · ${focusText(row.break_seconds)} break</div>
     </div>
     <button class="btn icon" data-edit="${esc(row.id)}" title="Edit session" aria-label="Edit session">✏️</button>
@@ -491,7 +520,7 @@ function monthView() {
   const last = addDays(first, count - 1);
   const totals = dailyTotals(data().sessions);
   const plans = occurrences(data(), first, last).sort((a, b) => a.start - b.start);
-  const panel = THEMES[settings().theme][1];
+  const panel = currentLook().panel;
   const offset = (parseDay(first).getDay() + 6) % 7;
   const tiles = Array.from({ length: count }, (_, n) => {
     const day = addDays(first, n);
@@ -504,7 +533,7 @@ function monthView() {
     const rest = data().rests.includes(day) ? '<span class="muted" style="float:right;font-size:14px">Rest</span>' : "";
     return `<div class="tile ${day === today() ? "today" : ""}" data-day="${day}" style="background:${color};${n === 0 ? `grid-column-start:${offset + 1}` : ""}">
       <div class="n">${n + 1}${rest}</div>
-      <div class="m ${seconds ? "" : "muted"}">${seconds ? focusText(seconds) : "No focus"}</div>
+      ${seconds ? `<div class="m">${focusText(seconds)}</div>` : ""}
       ${scheduled ? `<div class="m muted">${scheduled} planned</div>` : ""}</div>`;
   }).join("");
   const activities = new Map();
@@ -580,7 +609,7 @@ function drawTimeline(box, days, windows, blocks, plans) {
   const compact = width < 720;
   const height = window.innerHeight - box.getBoundingClientRect().top - window.scrollY - 64;
   const gutter = compact ? 50 : 64;
-  const header = days.length > 1 ? 30 : 0;
+  const header = days.length > 1 ? (compact ? 42 : 30) : 0;
   const busy = new Set();
   days.forEach((_, i) => {
     const begin = windows[i][0];
@@ -589,9 +618,13 @@ function drawTimeline(box, days, windows, blocks, plans) {
       for (let h = Math.floor((start - begin) / 3600); h <= Math.floor((end - begin - 1) / 3600); h++) if (h >= 0 && h < 24) busy.add(h);
     }
   });
-  if (!busy.size) for (let h = 0; h < 24; h++) busy.add(h);
+  // Sleep hours are left out unless something happened in them.
+  const { sleep_from: from, sleep_to: to } = settings();
+  const asleep = (h) => { const clockHour = (7 + h) % 24; return from <= to ? clockHour >= from && clockHour < to : clockHour >= from || clockHour < to; };
+  if (!busy.size) for (let h = 0; h < 24; h++) if (!asleep(h)) busy.add(h);
   const rows = [];
   for (let h = 0; h < 24; h++) {
+    if (!busy.has(h) && asleep(h)) continue;
     if (busy.has(h)) rows.push({ first: h, last: h + 1, active: true });
     else if (rows.length && !rows.at(-1).active) rows.at(-1).last = h + 1;
     else rows.push({ first: h, last: h + 1, active: false });
@@ -612,7 +645,7 @@ function drawTimeline(box, days, windows, blocks, plans) {
   box.style.height = `${y + 4}px`;
   const column = (width - gutter - 6) / days.length;
   const parts = [];
-  const hourLabel = (offset) => hhmm(windows[0][0] + offset * 3600);
+  const hourLabel = (offset) => hhmm(windows[0][0] + offset * 3600).slice(0, compact ? 2 : 5);
   for (const row of rows) {
     if (row.active) {
       parts.push(`<div class="hour-line" style="left:${gutter}px;right:6px;top:${row.top}px"></div>`,
@@ -623,8 +656,10 @@ function drawTimeline(box, days, windows, blocks, plans) {
     const x0 = gutter + i * column;
     parts.push(`<div class="col-line" style="left:${x0}px;top:${header}px;height:${y - header}px"></div>`);
     if (header) {
-      const label = parseDay(day).toLocaleString("en-GB", { weekday: "short" }) + " " + day.slice(8);
-      parts.push(`<div class="day-head ${day === today() ? "today" : ""}" data-day="${day}" style="left:${x0}px;width:${column}px;top:4px">${label}</div>`);
+      const weekday = parseDay(day).toLocaleString("en-GB", { weekday: "short" });
+      const label = compact ? `<span class="dow">${weekday.slice(0, 2)}</span><span class="dom">${Number(day.slice(8))}</span>`
+        : `${weekday} ${day.slice(8)}`;
+      parts.push(`<div class="day-head ${day === today() ? "today" : ""}" data-day="${day}" style="left:${x0}px;width:${column}px;top:3px">${label}</div>`);
     }
     const begin = windows[i][0];
     const events = [];
@@ -665,14 +700,13 @@ function drawTimeline(box, days, windows, blocks, plans) {
     }
     for (const { row, top, bottom, paused, marks } of sessions.values()) {
       const cat = categoryRow(row.category);
-      const tags = [subjectName(row.subject), cat.name].filter(Boolean).join(" · ");
+      const title = sessionTitle(row);
       const span = `${hhmm(row.start)}–${hhmm(row.end)}`;
       const detail = `${span} · ${focusText(row.actual)}${paused ? ` · paused ${focusText(paused)}` : ""}`;
-      addEvent(top, bottom, 44, (left, w, displayTop, height) => {
-        parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(row.task || "Untitled focus")} · ${detail} · ${esc(tags)}"
+      addEvent(top, bottom, compact ? 62 : 44, (left, w, displayTop, height) => {
+        parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(title)} · ${detail}"
           style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;background:${esc(cat.color)}">
-          <div class="block-heading"><div class="t">${esc(row.task || "Untitled focus")}</div>
-          <div class="block-category">${esc(tags)}</div></div><div class="l">${detail}</div></div>`);
+          <div class="block-heading"><div class="t">${esc(title)}</div></div><div class="l">${detail}</div></div>`);
         for (const [a, b] of marks) {
           parts.push(`<div class="pause-mark" style="left:${left}px;top:${a}px;height:${b - a}px;background:${shade(cat.color)}"></div>`);
         }
@@ -790,6 +824,25 @@ function exportCsv() {
   setNotice("Sessions saved as a spreadsheet.");
 }
 
+// Categories and subjects are the same kind of list: name and color, renamed, recolored or deleted the same way.
+const LISTS = {
+  categories: { title: "Categories", one: "category", field: "category", empty: "Uncategorized" },
+  subjects: { title: "Subjects", one: "subject", field: "subject", empty: "No subject" },
+};
+
+function listPanel(kind) {
+  const { title, one } = LISTS[kind];
+  return `<section class="list-panel" data-list="${kind}">
+    <div class="row"><h2 style="margin:0">${title}</h2><span class="spacer"></span>
+      <button class="btn icon" data-add title="Add ${one}" aria-label="Add ${one}">+</button></div>
+    <div style="margin-top:8px">${data()[kind].map((item) => `<div class="card">
+      <input type="color" data-color="${esc(item.id)}" value="${esc(item.color)}" title="Change color" aria-label="Color of ${esc(item.name)}">
+      <div class="grow"><b>${esc(item.name)}</b></div>
+      <button class="btn icon" data-edit-item="${esc(item.id)}" title="Rename ${one}" aria-label="Rename ${esc(item.name)}">✏️</button>
+      <button class="btn icon" data-delete-item="${esc(item.id)}" title="Delete ${one}" aria-label="Delete ${esc(item.name)}">🗑️</button></div>`).join("")
+      || `<p class="muted">No ${title.toLowerCase()} yet.</p>`}</div></section>`;
+}
+
 function dataView(target) {
   target.innerHTML = `<h2>Data</h2>
     <div class="card"><div class="grow"><div class="title">Session spreadsheet</div><div class="muted">CSV file of every focus session</div></div>
@@ -798,12 +851,7 @@ function dataView(target) {
       <button class="btn" id="backup">Save backup</button></div>
     <div class="card"><div class="grow"><div class="title">Restore a backup</div><div class="muted">Replaces the data on this device. Desktop backups work too.</div></div>
       <button class="btn" id="restore">Choose backup</button><input type="file" id="file" accept=".json" hidden></div>
-    <div class="row" style="margin-top:20px"><h2 style="margin:0">Categories</h2><span class="spacer"></span>
-      <button class="btn icon" id="add-cat" title="Add category" aria-label="Add category">+</button></div>
-    <div id="cats" style="margin-top:8px">${data().categories.map((c) => `<div class="card">
-      <div class="grow"><span class="swatch" style="background:${esc(c.color)}"></span><b>${esc(c.name)}</b></div>
-      <button class="btn icon" data-cat-edit="${esc(c.id)}" title="Edit category" aria-label="Edit category">✏️</button>
-      <button class="btn icon" data-cat-delete="${esc(c.id)}" title="Delete category" aria-label="Delete category">🗑️</button></div>`).join("")}</div>`;
+    <div class="lists">${listPanel("subjects")}${listPanel("categories")}</div>`;
   target.querySelector("#csv").onclick = exportCsv;
   target.querySelector("#backup").onclick = () => {
     download(`pomodoro-backup-${today()}.json`, JSON.stringify(data(), null, 1), "application/json");
@@ -830,69 +878,49 @@ function dataView(target) {
       setNotice(`Restore failed: ${error.message}`);
     }
   };
-  target.querySelector("#add-cat").onclick = () => editCategory();
-  target.querySelector("#cats").onclick = (e) => {
-    const edit = e.target.closest("[data-cat-edit]")?.dataset.catEdit;
-    if (edit) editCategory(data().categories.find((c) => c.id === edit));
-    const remove = e.target.closest("[data-cat-delete]")?.dataset.catDelete;
-    if (remove) deleteCategory(data().categories.find((c) => c.id === remove));
-  };
+  for (const panel of target.querySelectorAll("[data-list]")) {
+    const kind = panel.dataset.list;
+    const find = (id) => data()[kind].find((item) => item.id === id);
+    panel.onclick = (e) => {
+      if (e.target.closest("[data-add]")) editListItem(kind);
+      const edit = e.target.closest("[data-edit-item]")?.dataset.editItem;
+      if (edit) editListItem(kind, find(edit));
+      const remove = e.target.closest("[data-delete-item]")?.dataset.deleteItem;
+      if (remove) deleteListItem(kind, find(remove));
+    };
+    panel.onchange = (e) => {
+      const id = e.target.dataset.color;
+      if (!id) return;
+      find(id).color = e.target.value;
+      timer.save();
+      setNotice(`${find(id).name}: color changed.`);
+    };
+  }
 }
 
-function subjectsView(target) {
-  target.innerHTML = `<div class="row"><h2>Subjects</h2><span class="spacer"></span>
-    <button class="btn" id="add-subject">Add subject</button></div>
-    <div id="subjects">${data().subjects.map(({ id, name }) => `<div class="card">
-      <div class="grow">${esc(name)}</div>
-      <button class="btn" data-subject-edit="${esc(id)}" aria-label="Edit ${esc(name)}">Edit</button></div>`).join("")
-      || '<p class="muted">Add a subject to select it on the Timer page.</p>'}</div>`;
-  target.querySelector("#add-subject").onclick = () => editSubject();
-  target.querySelector("#subjects").onclick = (event) => {
-    const id = event.target.closest("[data-subject-edit]")?.dataset.subjectEdit;
-    if (id) editSubject(data().subjects.find((subject) => subject.id === id));
-  };
-}
-
-function editSubject(subject) {
-  formDialog(subject ? "Edit subject" : "Add subject", [["name", "Name", subject?.name ?? ""]], (values) => {
+function editListItem(kind, item) {
+  const { one, empty } = LISTS[kind];
+  formDialog(item ? `Rename ${one}` : `Add ${one}`, [["name", "Name", item?.name ?? ""]], (values) => {
     const name = values.name.trim();
     if (!name || name.length > 80) return ["Name: enter 1 to 80 characters."];
-    if (name.toLowerCase() === "no subject" || data().subjects.some((item) =>
-      item !== subject && item.name.toLowerCase() === name.toLowerCase())) return ["Name: choose a different subject name."];
-    if (subject) subject.name = name;
-    else data().subjects.push({ id: uid(), name });
+    if (name.toLowerCase() === empty.toLowerCase() || data()[kind].some((other) =>
+      other !== item && other.name.toLowerCase() === name.toLowerCase())) return [`Name: there is already a ${one} called ${name}.`];
+    if (item) item.name = name;
+    else data()[kind].push({ id: uid(), name, color: COLORS[data()[kind].length % COLORS.length] });
     return [];
   });
 }
 
-function editCategory(row) {
-  const existing = Boolean(row);
-  row ??= { name: "", color: COLORS[data().categories.length % COLORS.length] };
-  formDialog(existing ? "Edit category" : "New category", [["name", "Name", row.name], ["color", "Color (#RRGGBB)", row.color]], (v) => {
-    const name = v.name.trim();
-    const problems = [];
-    if (!name) problems.push("Name: enter a name.");
-    if (name.toLowerCase() === "uncategorized" || data().categories.some((c) => c !== row && c.name.toLowerCase() === name.toLowerCase())) {
-      problems.push("Name: this category already exists.");
-    }
-    if (!/^#[0-9a-fA-F]{6}$/.test(v.color.trim())) problems.push("Color: enter a color such as #d5a187.");
-    if (problems.length) return problems;
-    Object.assign(row, { name, color: v.color.trim() });
-    if (!existing) data().categories.push({ id: uid(), ...row });
-    return [];
-  });
-  const input = dialog.querySelector("#f-color");
-  input.insertAdjacentHTML("afterend", `<input type="color" value="${esc(row.color)}" style="width:60px;height:42px" aria-label="Pick color">`);
-  input.nextElementSibling.oninput = (e) => { input.value = e.target.value; };
-}
-
-function deleteCategory(row) {
-  const used = ["sessions", "plans"].reduce((n, group) => n + data()[group].filter((r) => r.category === row.id).length, 0);
-  if (used) return setNotice(`${row.name} is used by ${used} sessions or planned blocks, so it cannot be deleted.`);
-  if (!confirm(`Delete the category ${row.name}?`)) return;
-  data().categories.splice(data().categories.indexOf(row), 1);
-  if (timer.focusDraft.category === row.id) timer.setFocusDetails({ category: "" });
+function deleteListItem(kind, item) {
+  const { one, field, empty } = LISTS[kind];
+  const users = ["sessions", "plans"].flatMap((group) => data()[group].filter((row) => row[field] === item.id));
+  const note = users.length ? ` ${users.length} sessions or planned blocks use it. They will show ${empty}.` : "";
+  if (!confirm(`Delete the ${one} ${item.name}?${note}`)) return;
+  users.forEach((row) => { row[field] = ""; });
+  data()[kind].splice(data()[kind].indexOf(item), 1);
+  if (timer.focusDraft[field] === item.id) timer.setFocusDetails({ [field]: "" });
   else timer.save();
+  setNotice(`${item.name} deleted.`);
   render();
 }
 
@@ -902,8 +930,6 @@ const HINTS = {
   short_work: "Minutes of focus that earn the short break on the right. Shorter focus earns a share.",
   long_work: "Minutes of focus that earn the long break on the right. Shorter focus earns a share.",
   countdown: "Seconds between pressing Start and the timer beginning. 0 starts right away.",
-  auto_break: "Starts a break as soon as focus ends. With the stopwatch, END FOCUS starts your earned short break.",
-  auto_focus: "Starts the next focus session when your earned break runs out.",
   start_sound: "Plays when focus or a break begins. Picking one plays it.",
   end_sound: "Plays when a timer ends and waits for you. Picking one plays it.",
   beeps: "How many times the sound repeats. Picking a number plays it.",
@@ -933,17 +959,16 @@ function settingsView() {
     <input class="field small" name="${kind}_earn" aria-label="Earned ${kind} break minutes" value="${s[`${kind}_earn`]}"> min break</div></div>`;
   const sections = {
     Timer: earn("short", "Short break earned") + earn("long", "Long break earned") + number("countdown", "Countdown before starting (seconds)"),
-    "Start & breaks": toggle("auto_break", "Start the break after focus") + toggle("auto_focus", "Start the next focus session after a break"),
     Alerts: choice("start_sound", "Start sound", ALERT_TONES) + choice("end_sound", "End sound", ALERT_TONES)
       + choice("beeps", "Beeps per alert", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) + choice("beep_speed", "Beep speed", BEEP_SPEEDS)
       + row("volume", "Sound volume", `<input type="range" name="volume" min="0" max="100" value="${s.volume}"><span id="vol">${s.volume}%</span>`)
       + toggle("silent", "Mute timer sounds") + toggle("notifications", "Show notifications") + toggle("keep_awake", "Keep screen on during a timer")
       + number("warning", "Advance warning (seconds)"),
-    Appearance: choice("theme", "Color theme", Object.keys(THEMES)),
+    Appearance: appearanceHtml(),
     Goals: number("daily", "Daily streak goal (hours:minutes)", `${Math.floor(s.daily / 60)}:${pad(s.daily % 60)}`)
       + number("weekly", "Weekly focus goal (minutes)") + number("reminder", "Daily goal reminder (hour)"),
   };
-  const tools = { Subjects: subjectsView, Insights: insightsView, Data: dataView };
+  const tools = { Insights: insightsView, Data: dataView };
   main.innerHTML = `<h1>Settings</h1><div class="settings">
     <nav class="sections" aria-label="Settings">${[...Object.keys(sections), ...Object.keys(tools)].map((n) =>
       `<button data-section="${n}">${n}</button>`).join("")}</nav>
@@ -970,7 +995,7 @@ function settingsView() {
     const name = e.target.closest("[data-section]")?.dataset.section;
     if (name) showSection(name);
   };
-  showSection(ui.section);
+  showSection(ui.section in sections || ui.section in tools ? ui.section : "Timer");
   let lastSound = s.end_sound;
   const listen = () => {
     const volume = Number(form.volume.value);
@@ -983,18 +1008,13 @@ function settingsView() {
   form.beep_speed.onchange = listen;
   form.volume.oninput = () => { main.querySelector("#vol").textContent = `${form.volume.value}%`; };
   form.volume.onchange = listen;
-  form.theme.onchange = () => {
-    // The theme applies at once; other unsaved edits stay in the form.
-    settings().theme = form.theme.value;
-    timer.save();
-    applyTheme();
-  };
+  bindAppearance(form);
   form.onsubmit = (event) => {
     event.preventDefault();
     const proposed = {};
     const problems = [];
-    for (const key of ["auto_break", "auto_focus", "silent", "notifications", "keep_awake"]) proposed[key] = form[key].checked;
-    for (const key of ["start_sound", "end_sound", "beep_speed", "theme"]) proposed[key] = form[key].value;
+    for (const key of ["silent", "notifications", "keep_awake"]) proposed[key] = form[key].checked;
+    for (const key of ["start_sound", "end_sound", "beep_speed"]) proposed[key] = form[key].value;
     const whole = { countdown: [0, 3600], warning: [0, 3600], weekly: [1, 10080], reminder: [0, 23],
       short_work: [1, 600], short_earn: [1, 600], long_work: [1, 600], long_earn: [1, 600], beeps: [1, 10], volume: [0, 100] };
     for (const [key, [low, high]] of Object.entries(whole)) {
@@ -1016,6 +1036,59 @@ function settingsView() {
     setNotice("Settings saved.");
     render();
   };
+}
+
+
+// ---------- appearance ----------
+
+function appearanceHtml() {
+  const current = currentLook();
+  const s = settings();
+  const select = (key, options) => `<select class="field" data-look="${key}">${Object.keys(options).map((o) =>
+    `<option ${o === current[key] ? "selected" : ""}>${o}</option>`).join("")}</select>`;
+  const color = (key, label) => `<div class="setting"><div class="what"><b>${label}</b></div>
+    <div class="control"><input type="color" data-look="${key}" value="${current[key]}" aria-label="${label}"></div></div>`;
+  const line = (label, control) => `<div class="setting"><div class="what"><b>${label}</b></div><div class="control">${control}</div></div>`;
+  const hours = (key) => `<select class="field" data-sleep="${key}">${Array.from({ length: 24 }, (_, h) =>
+    `<option value="${h}" ${h === s[key] ? "selected" : ""}>${pad(h)}:00</option>`).join("")}</select>`;
+  return `<div class="look-grid">${Object.entries(THEMES).map(([name, t]) => `<button type="button" class="look-card ${name === s.theme ? "on" : ""}"
+      data-template="${name}" style="background:${t.bg};color:${t.ink};font-family:${FONTS[t.font]}">${name}
+      <div class="chips"><span style="background:${t.focus}"></span><span style="background:${t.break}"></span><span style="background:${t.panel}"></span></div></button>`).join("")}</div>
+    ${line("Text size", select("size", SIZES))}${line("Font", select("font", FONTS))}${line("Timer digits", select("digits", DIGITS))}
+    ${line("Corners", select("corners", CORNERS))}
+    ${color("focus", "Focus color")}${color("break", "Break color")}${color("bg", "Background")}${color("panel", "Panels")}
+    ${color("line", "Lines and buttons")}${color("ink", "Text")}${color("muted", "Secondary text")}
+    ${line("Calendar skips sleep hours", `${hours("sleep_from")} to ${hours("sleep_to")}`)}
+    <div class="row" style="margin-top:8px"><button type="button" class="btn" data-reset-look>Undo my changes to ${esc(s.theme)}</button></div>`;
+}
+
+function bindAppearance(form) {
+  // Everything here applies at once; unsaved edits in other sections stay in the form.
+  const section = form.querySelector('[data-page-section="Appearance"]');
+  section.addEventListener("click", (e) => {
+    const template = e.target.closest("[data-template]")?.dataset.template;
+    if (template) {
+      settings().theme = template;
+      settings().look = {};
+    } else if (e.target.closest("[data-reset-look]")) {
+      settings().look = {};
+    } else return;
+    timer.save();
+    applyTheme();
+    section.innerHTML = `<h2>Appearance</h2>${appearanceHtml()}`;
+  });
+  section.addEventListener("input", (e) => {
+    const key = e.target.dataset.look;
+    if (key) {
+      settings().look = { ...(settings().look ?? {}), [key]: e.target.value };
+      applyTheme();
+    }
+  });
+  section.addEventListener("change", (e) => {
+    const sleep = e.target.dataset.sleep;
+    if (sleep) settings()[sleep] = Number(e.target.value);
+    if (sleep || e.target.dataset.look) timer.save();
+  });
 }
 
 // ---------- loop ----------

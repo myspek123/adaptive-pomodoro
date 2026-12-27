@@ -1,4 +1,4 @@
-﻿// Deadline-based timer. A port of the desktop model.py; the saved data format is the same,
+// Deadline-based timer. A port of the desktop model.py; the saved data format is the same,
 // so a desktop backup restores here and a web backup restores on the desktop.
 
 export function uid() {
@@ -16,7 +16,7 @@ export const DEFAULTS = {
   beeps: 3, beep_speed: "Quick",
   notifications: true, theme: "Midnight", daily: 30, weekly: 120, reminder: 0,
   mission: "Show up 3 days", earned_breaks: true,
-  short_work: 25, short_earn: 5, long_work: 30, long_earn: 10, keep_awake: true,
+  short_work: 25, short_earn: 5, long_work: 30, long_earn: 10, keep_awake: true, sleep_from: 2, sleep_to: 7,
 };
 
 export function alertPreferences(settings) {
@@ -54,10 +54,13 @@ export function normalize(raw) {
   data.version ??= 1;
   if (data.version !== 1) throw new Error("This data needs a newer app version.");
   const previous = data.settings ?? {};
-  data.settings = { ...DEFAULTS, ...previous, ...alertPreferences(previous), ...breakPreferences(previous), earned_breaks: true };
+  // Fixed behaviour: END FOCUS starts the earned break; focus never restarts on its own.
+  data.settings = { ...DEFAULTS, ...previous, ...alertPreferences(previous), ...breakPreferences(previous),
+    earned_breaks: true, auto_break: true, auto_focus: false };
   for (const key of ["sound", "short_ratio", "long_ratio"]) delete data.settings[key];
   data.categories ??= CATEGORIES.map((name, i) => ({ id: String(i), name, color: COLORS[i] }));
   for (const field of ["sessions", "plans", "rests", "subjects"]) data[field] ??= [];
+  data.subjects.forEach((subject, i) => { subject.color ??= COLORS[(i + 2) % COLORS.length]; });
   data.count ??= 0;
   data.credit ??= 0;
   data.presets ??= {};
