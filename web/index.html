@@ -11,7 +11,13 @@
 </head>
 <body>
   <header class="topbar">
-    <nav id="nav" aria-label="Screens"></nav>
+    <div class="topbar-inner">
+      <img class="app-mark" src="icons/pomodoro-192.png" alt="" width="34" height="34">
+      <button type="button" class="menu-toggle" id="menu-toggle" aria-label="Open screens"
+        aria-controls="nav" aria-expanded="false"><span aria-hidden="true"></span></button>
+      <span class="current-screen" id="current-screen"></span>
+      <nav id="nav" aria-label="Screens"></nav>
+    </div>
   </header>
   <main id="main"></main>
   <div id="notice" role="status" aria-live="polite"></div>

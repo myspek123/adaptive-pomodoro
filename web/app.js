@@ -71,24 +71,47 @@ function shade(color, amount = 0.65) {
 
 // ---------- navigation ----------
 
+const nav = document.getElementById("nav");
+const menuToggle = document.getElementById("menu-toggle");
+
+function setMenuOpen(open) {
+  menuToggle.setAttribute("aria-expanded", String(open));
+  menuToggle.setAttribute("aria-label", open ? "Close screens" : "Open screens");
+}
+
+menuToggle.addEventListener("click", () => setMenuOpen(menuToggle.getAttribute("aria-expanded") !== "true"));
+
 function navigate(page) {
+  const menuWasOpen = menuToggle.getAttribute("aria-expanded") === "true";
+  setMenuOpen(false);
   ui.page = page;
   sessionStorage.setItem("page", page);
   render();
+  if (menuWasOpen) menuToggle.focus();
 }
 
 function render() {
   applyTheme();
-  document.getElementById("nav").innerHTML = PAGES.map((p) =>
-    `<button class="btn ${p === ui.page ? "on" : ""}" data-page="${p}">${p}</button>`).join("");
+  document.getElementById("current-screen").textContent = ui.page;
+  nav.innerHTML = PAGES.map((p) =>
+    `<button class="screen-link" data-page="${p}"${p === ui.page ? ' aria-current="page"' : ""}>${p}</button>`).join("");
   main.innerHTML = "";
   ({ Timer: timerView, History: historyView, Calendar: calendarView, Insights: insightsView,
     Data: dataView, Settings: settingsView })[ui.page]();
 }
 
-document.getElementById("nav").addEventListener("click", (e) => {
+nav.addEventListener("click", (e) => {
   const page = e.target.closest("[data-page]")?.dataset.page;
   if (page) navigate(page);
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".topbar")) setMenuOpen(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && menuToggle.getAttribute("aria-expanded") === "true") {
+    setMenuOpen(false);
+    menuToggle.focus();
+  }
 });
 
 // ---------- timer ----------
@@ -382,17 +405,31 @@ function editPlan(plan, when) {
 // ---------- calendar ----------
 
 function calendarView() {
-  const current = { Day: "Today", Week: "This week", Month: "This month" }[ui.span];
+  const span = ui.span;
+  const first = span === "Week" ? weekStart(ui.day) : ui.day;
+  const days = Array.from({ length: span === "Week" ? 7 : 1 }, (_, index) => addDays(first, index));
+  const date = parseDay(ui.day);
+  const title = span === "Month" ? date.toLocaleString("en-GB", { month: "long", year: "numeric" })
+    : span === "Week" ? `${fullDate(first).slice(0, first.slice(0, 4) === days.at(-1).slice(0, 4) ? 5 : 10)}–${fullDate(days.at(-1))}`
+    : `${date.toLocaleString("en-GB", { weekday: "short" })} ${fullDate(ui.day)}`;
+  const current = { Day: "Go to today", Week: "Go to this week", Month: "Go to this month" }[span];
   const rest = data().rests.includes(ui.day);
-  main.innerHTML = `<h1>Focus calendar</h1>
-    <div class="row" id="cal-controls">
-      ${["Day", "Week", "Month"].map((s) => `<button class="btn ${s === ui.span ? "on" : ""}" data-span="${s}">${s}</button>`).join("")}
-      <button class="btn" data-move="-1">Previous</button>
-      <button class="btn" data-move="0">${current}</button>
-      <button class="btn" data-move="1">Next</button>
-      <span class="spacer"></span>
-      ${ui.span === "Day" ? `<button class="btn" data-rest>${rest ? "Remove rest day" : "Mark rest day"}</button>` : ""}
-      <button class="btn" data-plan title="Schedule a focus block">+ Schedule</button>
+  main.innerHTML = `<div class="calendar-controls" id="cal-controls">
+      <div class="calendar-period">
+        <button class="btn interval-arrow" data-move="-1" aria-label="Previous ${span.toLowerCase()}" title="Previous ${span.toLowerCase()}"><span aria-hidden="true"></span></button>
+        <h1 class="period-title" title="${title}">${title}</h1>
+        <button class="btn interval-arrow" data-move="1" aria-label="Next ${span.toLowerCase()}" title="Next ${span.toLowerCase()}"><span aria-hidden="true"></span></button>
+        <button class="btn calendar-now" data-move="0" aria-label="${current}" title="${current}">Now</button>
+      </div>
+      <div class="calendar-options">
+        <div class="calendar-views" role="group" aria-label="Calendar view">
+          ${["Day", "Week", "Month"].map((view) => `<button class="view-button" data-span="${view}" aria-pressed="${view === span}">${view}</button>`).join("")}
+        </div>
+        <div class="calendar-actions">
+          ${span === "Day" ? `<button class="btn rest-button" data-rest aria-pressed="${rest}" title="${rest ? "Remove rest day" : "Mark as a rest day"}">Rest day</button>` : ""}
+          <button class="btn schedule-button" data-plan aria-label="Schedule a focus block" title="Schedule a focus block"><span class="plus-icon" aria-hidden="true"></span><span class="schedule-label">Schedule</span></button>
+        </div>
+      </div>
     </div>
     <div id="cal-body"></div>`;
   main.querySelector("#cal-controls").addEventListener("click", (e) => {
@@ -403,11 +440,8 @@ function calendarView() {
     if ("rest" in b.dataset) toggleRest();
     if ("plan" in b.dataset) editPlan();
   });
-  if (ui.span === "Month") monthView();
-  else {
-    const first = ui.span === "Week" ? weekStart(ui.day) : ui.day;
-    timeline(Array.from({ length: ui.span === "Week" ? 7 : 1 }, (_, n) => addDays(first, n)));
-  }
+  if (span === "Month") monthView();
+  else timeline(days);
 }
 
 function moveDate(direction) {
@@ -464,9 +498,7 @@ function monthView() {
     const keyName = JSON.stringify([row.task || "Untitled focus", row.category]);
     activities.set(keyName, (activities.get(keyName) ?? 0) + seconds);
   }
-  const monthName = parseDay(first).toLocaleString("en-GB", { month: "long", year: "numeric" });
-  document.getElementById("cal-body").innerHTML = `<h2>${monthName}</h2>
-    <div class="month">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => `<div class="head">${w}</div>`).join("")}${tiles}</div>
+  document.getElementById("cal-body").innerHTML = `<div class="month">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => `<div class="head">${w}</div>`).join("")}${tiles}</div>
     <h2>Planned blocks</h2>
     ${plans.length ? plans.map(planCard).join("") : '<p class="muted">No focus blocks scheduled.</p>'}
     <h2>Time by activity</h2>
@@ -513,16 +545,12 @@ function timeline(days) {
   const plans = days.map((d, i) => occurrences(data(), d, d).filter((p) => p.start >= windows[i][0] && p.start < windows[i][1]));
   const totals = { focus: 0, pause: 0, break: 0 };
   blocks.flat().forEach((b) => { totals[b.kind] += b.end - b.start; });
-  const title = days.length === 1 ? `${parseDay(days[0]).toLocaleString("en-GB", { weekday: "short" })} ${fullDate(days[0])}`
-    : `${fullDate(days[0])} to ${fullDate(days.at(-1))}`;
   const body = document.getElementById("cal-body");
-  body.innerHTML = `<div class="row" style="margin:12px 0 8px">
-      <h2 style="margin:0">${title}</h2><span class="spacer"></span>
-      <div class="legend">
+  body.innerHTML = `<div class="legend calendar-legend">
         <span><span class="box" style="background:var(--focus);border-color:var(--focus)"></span>Focus ${focusText(totals.focus)}</span>
-        <span><span class="box" style="background:${shade("#c5ee89")};border-color:var(--focus)"></span>Paused ${focusText(totals.pause)}</span>
-        <span><span class="box" style="border-color:var(--break)"></span>Break ${focusText(totals.break)}</span>
-      </div></div>
+        <span class="${totals.pause ? "" : "zero-total"}"><span class="box" style="background:${shade("#c5ee89")};border-color:var(--focus)"></span>Paused ${focusText(totals.pause)}</span>
+        <span class="${totals.break ? "" : "zero-total"}"><span class="box" style="border-color:var(--break)"></span>Break ${focusText(totals.break)}</span>
+      </div>
     <div class="timeline" id="timeline"></div>`;
   const box = document.getElementById("timeline");
   const draw = () => drawTimeline(box, days, windows, blocks, plans);
@@ -531,10 +559,10 @@ function timeline(days) {
 }
 
 function drawTimeline(box, days, windows, blocks, plans) {
-  const height = Math.max(420, window.innerHeight - box.getBoundingClientRect().top - window.scrollY - 84);
-  box.style.height = `${height}px`;
   const width = box.clientWidth;
-  const gutter = 104;
+  const compact = width < 720;
+  const height = window.innerHeight - box.getBoundingClientRect().top - window.scrollY - 64;
+  const gutter = compact ? 50 : 64;
   const header = days.length > 1 ? 30 : 0;
   const busy = new Set();
   days.forEach((_, i) => {
@@ -551,10 +579,10 @@ function drawTimeline(box, days, windows, blocks, plans) {
     else if (rows.length && !rows.at(-1).active) rows.at(-1).last = h + 1;
     else rows.push({ first: h, last: h + 1, active: false });
   }
-  const band = 26;
+  const band = 8;
   const activeCount = rows.filter((r) => r.active).length;
   const availableHour = Math.max(24, (height - header - band * (rows.length - activeCount)) / activeCount);
-  const hourH = days.length === 1 ? availableHour : Math.min(150, availableHour);
+  const hourH = compact ? Math.min(105, availableHour) : days.length === 1 ? availableHour : Math.min(150, availableHour);
   let y = header;
   for (const row of rows) { row.top = y; y += row.active ? hourH : band; }
   const yOf = (offset) => {
@@ -572,9 +600,6 @@ function drawTimeline(box, days, windows, blocks, plans) {
     if (row.active) {
       parts.push(`<div class="hour-line" style="left:${gutter}px;right:6px;top:${row.top}px"></div>`,
         `<div class="time" style="left:0;width:${gutter - 10}px;top:${row.top + 2}px">${hourLabel(row.first)}</div>`);
-    } else {
-      parts.push(`<div class="band" style="left:${gutter}px;right:6px;top:${row.top + 3}px;height:${band - 6}px"></div>`,
-        `<div class="time" style="left:0;width:${gutter - 10}px;top:${row.top + 3}px">${hourLabel(row.first)}–${hourLabel(row.last)}</div>`);
     }
   }
   days.forEach((day, i) => {

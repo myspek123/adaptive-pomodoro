@@ -1,7 +1,7 @@
 ﻿// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
 // Usage: node tests/browser-check.mjs <app url> <screenshot folder>
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,17 +10,24 @@ const chromes = ["C:/Program Files/Google/Chrome/Application/chrome.exe",
   "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe"];
 const chromePath = chromes.find(existsSync);
 const profile = mkdtempSync(join(tmpdir(), "pomodoro-check-"));
-const chrome = spawn(chromePath, ["--headless=new", "--remote-debugging-port=9333", `--user-data-dir=${profile}`,
+const chrome = spawn(chromePath, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
   "--window-size=1366,900", "--autoplay-policy=no-user-gesture-required", "about:blank"], { stdio: "ignore" });
 // Close the whole Chrome process tree however the check ends.
-process.on("exit", () => spawnSync("taskkill", ["/PID", String(chrome.pid), "/T", "/F"]));
+process.on("exit", () => {
+  if (chrome.pid && chrome.exitCode === null && chrome.signalCode === null)
+    spawnSync("taskkill", ["/PID", String(chrome.pid), "/T", "/F"]);
+});
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let target;
 for (let i = 0; i < 50 && !target; i++) {
   await sleep(200);
-  try { target = (await (await fetch("http://127.0.0.1:9333/json")).json()).find((t) => t.type === "page"); } catch {}
+  try {
+    const port = Number(readFileSync(join(profile, "DevToolsActivePort"), "utf8").split(/\r?\n/, 1)[0]);
+    target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === "page");
+  } catch {}
 }
+if (!target) throw new Error("The isolated Chrome test browser did not start.");
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((r) => ws.addEventListener("open", r));
 let next = 0;
@@ -56,10 +63,10 @@ check(await run(`(async () => {
   const link = document.querySelector('link[rel="manifest"]');
   const data = await (await fetch(link.href)).json();
   const sizes = await Promise.all(data.icons.map(async (icon) => {
-    const image = new Image();
-    image.src = new URL(icon.src, link.href);
-    await image.decode();
-    return icon.sizes === image.naturalWidth + "x" + image.naturalHeight;
+    const response = await fetch(new URL(icon.src, link.href));
+    const png = new DataView(await response.arrayBuffer());
+    return response.ok && png.byteLength >= 24 && png.getUint32(0) === 0x89504e47
+      && icon.sizes === png.getUint32(16) + "x" + png.getUint32(20);
   }));
   const favicon = await fetch(document.querySelector('link[rel="icon"]').href);
   return sizes.every(Boolean) && data.icons.some((icon) => icon.purpose === "maskable") && favicon.ok;
@@ -86,6 +93,8 @@ await run(`(() => {
 await sleep(2500);
 
 check(await run(`document.querySelector("#nav").textContent.includes("Settings")`), "navigation shows every screen");
+check(await run(`getComputedStyle(document.querySelector("#menu-toggle")).display === "none"
+  && document.querySelectorAll("#nav .screen-link").length === 6`), "desktop shows the six screens as tabs");
 check(await run(`pomodoro.timer.settings.short_work === 25 && pomodoro.timer.settings.long_earn === 10`), "old ratio settings became minute pairs");
 check(await run(`document.querySelector(".streak-number").textContent.trim()`) === "3 days", "streak counts the three sample days");
 await shot("1-timer");
@@ -137,7 +146,7 @@ const shortSessionFits = `(() => {
   if (!detail || !title) return false;
   const card = block.getBoundingClientRect();
   const text = detail.getBoundingClientRect();
-  return card.height >= 44 && title.getBoundingClientRect().top >= card.top
+  return card.height >= 44 && title.getBoundingClientRect().top >= card.top && title.scrollWidth <= title.clientWidth + 1
     && text.bottom <= card.bottom && detail.textContent.includes("4 min");
 })()`;
 check(await run(`document.querySelectorAll(".timeline .block").length`) >= 2, "Day view shows the focus blocks");
@@ -153,6 +162,13 @@ check(await run(`(() => {
   return a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
 })()`), "A short session and the break beside it don't cover each other's labels");
 check(await run(`document.querySelector(".timeline").getBoundingClientRect().bottom <= innerHeight`), "Day view fits on one screen");
+check(await run(`[...document.querySelectorAll(".timeline .time")].every((label) => /^\\d{2}:\\d{2}$/.test(label.textContent))`),
+  "calendar leaves empty-hour ranges unlabeled");
+const period = await run(`document.querySelector(".period-title").textContent`);
+await run(`document.querySelector('[aria-label="Previous day"]').click()`);
+check(await run(`document.querySelector(".period-title").textContent`) !== period, "previous arrow moves the day");
+await run(`document.querySelector('[aria-label="Go to today"]').click()`);
+check(await run(`document.querySelector(".period-title").textContent`) === period, "Now returns to today");
 await shot("4-day");
 await run(`document.querySelector('[data-span="Week"]').click()`);
 await sleep(300);
@@ -174,14 +190,28 @@ await run(`document.querySelector('[data-page="Settings"]').click(); document.qu
 
 // Phone width.
 await send("Emulation.setDeviceMetricsOverride", { width: 412, height: 915, deviceScaleFactor: 1, mobile: true });
+check(await run(`getComputedStyle(document.querySelector("#nav")).display === "none"
+  && document.querySelector("#menu-toggle").getBoundingClientRect().height >= 44`), "phone starts with a compact Screens menu");
 for (const page of ["Timer", "Calendar"]) {
-  await run(`document.querySelector('[data-page="${page}"]').click()`);
+  await run(`document.querySelector("#menu-toggle").click()`);
+  check(await run(`getComputedStyle(document.querySelector("#nav")).display !== "none"`),
+    "hamburger opens the screen list");
+  await run(`document.querySelector('#nav [data-page="${page}"]').click()`);
+  check(await run(`getComputedStyle(document.querySelector("#nav")).display === "none"
+    && document.querySelector("#current-screen").textContent === "${page}"`), "menu closes and shows the selected screen");
   await sleep(300);
   check(await run(`document.documentElement.scrollWidth <= innerWidth + 1`), `${page} has no sideways scroll on a phone`);
   await shot(`6-phone-${page.toLowerCase()}`);
 }
 await run(`document.querySelector('[data-span="Day"]').click()`);
 check(await run(shortSessionFits), "Day view keeps a four-minute session readable on a phone");
+check(await run(`document.querySelector(".timeline").getBoundingClientRect().top < 200
+  && document.documentElement.scrollWidth <= innerWidth + 1`), "compact phone controls leave room for the Day timeline");
+await shot("7-phone-day");
+await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 700, deviceScaleFactor: 1, mobile: true });
+check(await run(`document.querySelector(".calendar-controls").getBoundingClientRect().right <= innerWidth
+  && [...document.querySelectorAll(".calendar-controls button")].every((b) => b.getBoundingClientRect().right <= innerWidth)`),
+  "date, views and actions fit a 320-pixel phone");
 
 check(errors.length === 0, `no browser errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 ws.close();
