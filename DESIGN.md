@@ -7,3 +7,5 @@ The timer is the largest element, with short study presets, today's goal and a s
 The Windows title bar controls window size, minimizes to the taskbar and quits the app. **Keep window on top** lives in Settings.
 
 Settings uses a section list and aligned rows with standard desktop controls. Export, backup, restore and categories live on the separate Data screen.
+
+The web shortcut icon uses a lime stopwatch with an upward arrow on Midnight navy. The mark fits inside the Android icon safe area and is shared by the browser tab and installed web shortcuts.

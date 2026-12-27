@@ -49,6 +49,22 @@ await send("Page.enable");
 await send("Page.navigate", { url });
 await sleep(1200);
 
+const manifest = await send("Page.getAppManifest");
+check(!manifest.result.errors.length && JSON.parse(manifest.result.data).display === "standalone",
+  "Chrome recognizes the standalone app manifest");
+check(await run(`(async () => {
+  const link = document.querySelector('link[rel="manifest"]');
+  const data = await (await fetch(link.href)).json();
+  const sizes = await Promise.all(data.icons.map(async (icon) => {
+    const image = new Image();
+    image.src = new URL(icon.src, link.href);
+    await image.decode();
+    return icon.sizes === image.naturalWidth + "x" + image.naturalHeight;
+  }));
+  const favicon = await fetch(document.querySelector('link[rel="icon"]').href);
+  return sizes.every(Boolean) && data.icons.some((icon) => icon.purpose === "maskable") && favicon.ok;
+})()`), "browser tab and Android launcher icons load with the expected sizes");
+
 // Sample data from the "previous version": a desktop-format backup with old ratio settings.
 await run(`(() => {
   const at = (d, h, m) => { const x = new Date(); x.setDate(x.getDate() + d); x.setHours(h, m, 0, 0); return x.getTime() / 1000; };
