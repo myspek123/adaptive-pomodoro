@@ -169,6 +169,24 @@ function command(action, details) {
   if (!timer.command(action, details)) setNotice("That action is unavailable right now.");
   keepAwake();
   if (ui.page === "Timer") timerView();
+  if (action === "END FOCUS" && timer.earnedSeconds("short") >= 60) askAboutBreakTime();
+}
+
+function askAboutBreakTime() {
+  const short = focusText(timer.earnedSeconds("short"));
+  const long = focusText(timer.earnedSeconds("long"));
+  dialog.innerHTML = `<form method="dialog">
+    <h2>Break time left</h2>
+    <p>You still have ${short} of short break or ${long} of long break.</p>
+    <p>Starting a new focus? Keep it for that, or stop and clear it.</p>
+    <div class="row"><button class="btn" value="clear">Stop and clear it</button><span class="spacer"></span>
+      <button class="btn primary" value="keep">Keep it for my next focus</button></div></form>`;
+  dialog.querySelector("form").addEventListener("submit", (event) => {
+    timer.keepBreakTime(event.submitter?.value !== "clear");
+    setNotice(event.submitter?.value === "clear" ? "Break time cleared." : "Break time kept for your next focus within the hour.");
+    if (ui.page === "Timer") timerView();
+  });
+  dialog.showModal();
 }
 
 function timerView() {
@@ -242,25 +260,27 @@ function paintTimer() {
   if (!card) return;
   const s = timer.state;
   const kind = s.kind ?? "focus";
+  const onBreak = s.phase === "break";
   const name = { focus: "Focus", short: "Short break", long: "Long break" }[kind];
   const label = { idle: "Ready to focus", ready: `${name} ready`, countdown: `${name} starts in`,
-    running: name, paused: "Focus paused" }[s.phase];
-  const stopwatch = kind === "focus" && (s.config ?? settings()).earned_breaks;
+    running: name, paused: "Focus paused", break: onBreak && (s.brk.kind === "short" ? "Short break" : "Long break") }[s.phase];
+  const stopwatch = kind === "focus" && !onBreak && (s.config ?? settings()).earned_breaks;
   const seconds = stopwatch && s.phase !== "countdown" ? timer.elapsed() : Math.ceil(timer.remaining());
   const digits = document.getElementById("digits");
   digits.textContent = clock(seconds);
   digits.classList.toggle("with-hours", seconds >= 3600);
-  const color = s.phase === "paused" ? PAUSED : kind === "focus" ? "var(--focus)" : "var(--break)";
+  const color = s.phase === "paused" ? PAUSED : kind === "focus" && !onBreak ? "var(--focus)" : "var(--break)";
   card.style.setProperty("--state", color);
-  const solid = s.phase === "paused" ? PAUSED : currentLook()[kind === "focus" ? "focus" : "break"];
+  const solid = s.phase === "paused" ? PAUSED : currentLook()[kind === "focus" && !onBreak ? "focus" : "break"];
   card.style.setProperty("--on-state", inkOn(solid));
-  const planned = (s.planned ?? settings().focus) + (s.extensions ?? 0);
+  const planned = onBreak ? s.brk.deadline - s.brk.start : (s.planned ?? settings().focus) + (s.extensions ?? 0);
   const progress = document.getElementById("progress");
   progress.style.visibility = stopwatch || ["idle", "ready", "countdown"].includes(s.phase) ? "hidden" : "visible";
   progress.firstElementChild.style.width = `${100 * Math.max(0, planned - seconds) / planned}%`;
   const earned = document.getElementById("earned");
   const short = timer.earnedSeconds("short");
-  if (settings().earned_breaks && short >= 1) {
+  if (onBreak) earned.textContent = `Focus so far ${clock(timer.elapsed())}`;
+  else if (settings().earned_breaks && short >= 1) {
     earned.textContent = `Break available   Short ${clock(timer.earnedSeconds("short"))}   Long ${clock(timer.earnedSeconds("long"))}`;
   } else earned.textContent = "";
   const actions = timer.actions();
@@ -604,7 +624,6 @@ function timeline(days) {
   const body = document.getElementById("cal-body");
   body.innerHTML = `<div class="legend calendar-legend">
         <span><span class="box" style="background:var(--focus);border-color:var(--focus)"></span>Focus ${focusText(totals.focus)}</span>
-        <span class="${totals.pause ? "" : "zero-total"}"><span class="box" style="background:${shade("#c5ee89")};border-color:var(--focus)"></span>Paused ${focusText(totals.pause)}</span>
         <span class="${totals.break ? "" : "zero-total"}"><span class="box" style="border-color:var(--break)"></span>Break ${focusText(totals.break)}</span>
       </div>
     <div class="timeline" id="timeline"></div>`;
@@ -683,37 +702,40 @@ function drawTimeline(box, days, windows, blocks, plans) {
     const sessions = new Map();
     for (const block of blocks[i]) {
       const { kind, row } = block;
-      const top = yOf(block.start - begin);
-      const bottom = yOf(block.end - begin);
-      const when = `${hhmm(block.start)}–${hhmm(block.end)}`;
-      const length = focusText(block.end - block.start);
-      if (kind === "break") {
-        addEvent(top, bottom, 26, (left, w, top, height) =>
+      if (kind === "pause") continue;
+      if (kind === "break" && block.start >= row.end) {
+        // Older records kept the break after the session.
+        const top = yOf(block.start - begin);
+        const when = `${hhmm(block.start)}–${hhmm(block.end)}`;
+        const length = focusText(block.end - block.start);
+        addEvent(top, yOf(block.end - begin), 26, (left, w, top, height) =>
           parts.push(`<div class="break-block" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
           style="left:${left}px;width:${w}px;top:${top}px;height:${height}px">Break ${length} · ${when}</div>`));
         continue;
       }
-      if (!sessions.has(row.id)) sessions.set(row.id, { row, top, bottom, paused: 0, marks: [] });
+      if (!sessions.has(row.id)) sessions.set(row.id, { row, start: block.start, end: block.end, inner: [] });
       const entry = sessions.get(row.id);
-      entry.top = Math.min(entry.top, top);
-      entry.bottom = Math.max(entry.bottom, bottom);
-      if (kind === "pause") {
-        entry.paused += block.end - block.start;
-        entry.marks.push([top, bottom]);
-      }
+      entry.start = Math.min(entry.start, block.start);
+      entry.end = Math.max(entry.end, block.end);
+      if (kind === "break") entry.inner.push(block);
     }
-    for (const { row, top, bottom, paused, marks } of sessions.values()) {
+    for (const { row, start, end, inner } of sessions.values()) {
       const cat = categoryRow(row.category);
       const tags = [subjectName(row.subject), cat.name].filter(Boolean).join(" · ");
       const span = `${hhmm(row.start)}–${hhmm(row.end)}`;
-      const detail = `${span} · ${focusText(row.actual)}${paused ? ` · paused ${focusText(paused)}` : ""}`;
-      addEvent(top, bottom, 44, (left, w, displayTop, height) => {
+      const detail = `${span} · ${focusText(row.actual)}`;
+      addEvent(yOf(start - begin), yOf(end - begin), 44, (left, w, displayTop, height) => {
         parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(row.task || "Untitled focus")} · ${detail} · ${esc(tags)}"
           style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;background:${esc(cat.color)}">
           <div class="block-heading"><div class="t">${esc(row.task || "Untitled focus")}</div>
           <div class="block-category">${esc(tags)}</div></div><div class="l">${detail}</div></div>`);
-        for (const [a, b] of marks) {
-          parts.push(`<div class="pause-mark" style="left:${left}px;top:${a}px;height:${b - a}px;background:${shade(cat.color)}"></div>`);
+        for (const b of inner) {
+          const when = `${hhmm(b.start)}–${hhmm(b.end)}`;
+          const length = focusText(b.end - b.start);
+          const top = Math.max(displayTop + 40, yOf(b.start - begin));
+          const bottom = Math.min(displayTop + height - 2, Math.max(yOf(b.end - begin), top + 22));
+          if (bottom - top >= 18) parts.push(`<div class="break-block inner" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
+            style="left:${left + 10}px;width:${w - 20}px;top:${top}px;height:${bottom - top}px">Break ${length} · ${when}</div>`);
         }
       });
     }
@@ -840,12 +862,10 @@ function listPanel(kind) {
   return `<section class="list-panel" data-list="${kind}">
     <div class="row"><h2 style="margin:0">${title}</h2><span class="spacer"></span>
       <button class="btn icon" data-add title="Add ${one}" aria-label="Add ${one}">+</button></div>
-    <div style="margin-top:8px">${data()[kind].map((item, index, list) => `<div class="card">
+    <div class="items" style="margin-top:8px">${data()[kind].map((item) => `<div class="card list-item" data-item="${esc(item.id)}"
+      title="Double-click to rename. Hold and drag to move.">
       <input type="color" data-color="${esc(item.id)}" value="${esc(item.color)}" title="Change color" aria-label="Color of ${esc(item.name)}">
       <div class="grow"><b>${esc(item.name)}</b></div>
-      ${index ? `<button class="btn icon" data-move-item="${esc(item.id)}" data-step="-1" title="Move up" aria-label="Move ${esc(item.name)} up">↑</button>` : ""}
-      ${index < list.length - 1 ? `<button class="btn icon" data-move-item="${esc(item.id)}" data-step="1" title="Move down" aria-label="Move ${esc(item.name)} down">↓</button>` : ""}
-      <button class="btn icon" data-edit-item="${esc(item.id)}" title="Rename ${one}" aria-label="Rename ${esc(item.name)}">✏️</button>
       <button class="btn icon" data-delete-item="${esc(item.id)}" title="Delete ${one}" aria-label="Delete ${esc(item.name)}">🗑️</button></div>`).join("")
       || `<p class="muted">No ${title.toLowerCase()} yet.</p>`}</div></section>`;
 }
@@ -898,9 +918,12 @@ function listsView(target) {
       if (edit) editListItem(kind, find(edit));
       const remove = e.target.closest("[data-delete-item]")?.dataset.deleteItem;
       if (remove) deleteListItem(kind, find(remove));
-      const move = e.target.closest("[data-move-item]");
-      if (move) moveListItem(kind, find(move.dataset.moveItem), Number(move.dataset.step));
     };
+    panel.ondblclick = (e) => {
+      const id = e.target.closest("[data-item]")?.dataset.item;
+      if (id && !e.target.closest("input, button")) editListItem(kind, find(id));
+    };
+    enableDrag(panel.querySelector(".items"), kind);
     panel.onchange = (e) => {
       const id = e.target.dataset.color;
       if (!id) return;
@@ -912,14 +935,47 @@ function listsView(target) {
 }
 
 
-function moveListItem(kind, item, step) {
-  // The list order is the order of the Timer and editor dropdowns.
-  const list = data()[kind];
-  const from = list.indexOf(item);
-  list.splice(from, 1);
-  list.splice(from + step, 0, item);
-  timer.save();
-  showSettingsTool();
+function enableDrag(list, kind) {
+  // Hold an item for a moment, then drag it. The list order is the order of the dropdowns.
+  let hold = null;
+  let drag = null;
+  let startY = 0;
+  list.addEventListener("pointerdown", (e) => {
+    const card = e.target.closest("[data-item]");
+    if (!card || e.target.closest("input, button")) return;
+    startY = e.clientY;
+    hold = setTimeout(() => {
+      hold = null;
+      drag = card;
+      card.classList.add("dragging");
+      try { list.setPointerCapture(e.pointerId); } catch { /* the pointer already lifted */ }
+      navigator.vibrate?.(15);
+    }, 350);
+  });
+  list.addEventListener("pointermove", (e) => {
+    if (!drag) {
+      if (hold && Math.abs(e.clientY - startY) > 8) { clearTimeout(hold); hold = null; }
+      return;
+    }
+    const after = [...list.querySelectorAll("[data-item]")].filter((c) => c !== drag)
+      .find((c) => { const r = c.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+    list.insertBefore(drag, after ?? null);
+  });
+  const drop = () => {
+    clearTimeout(hold);
+    hold = null;
+    if (!drag) return;
+    drag.classList.remove("dragging");
+    drag = null;
+    const order = [...list.querySelectorAll("[data-item]")].map((c) => c.dataset.item);
+    data()[kind].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    timer.save();
+    setNotice("Order saved.");
+  };
+  list.addEventListener("pointerup", drop);
+  list.addEventListener("pointercancel", drop);
+  list.addEventListener("touchmove", (e) => { if (drag) e.preventDefault(); }, { passive: false });
+  list.addEventListener("contextmenu", (e) => { if (drag || hold) e.preventDefault(); });
 }
 
 function editListItem(kind, item) {

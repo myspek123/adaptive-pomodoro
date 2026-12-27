@@ -1,4 +1,4 @@
-// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
+﻿// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
 // Usage: node tests/browser-check.mjs <app url> <screenshot folder>
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -133,12 +133,21 @@ await run(`document.querySelector('[data-action="PAUSE"]').click()`);
 check(await run(`document.querySelector("#state-label").textContent`) === "Focus paused", "PAUSE pauses");
 await run(`document.querySelector('[data-action="RESUME"]').click()`);
 await run(`pomodoro.timer.data.timer.accrued += 600; pomodoro.timer.save()`);
-await run(`document.querySelector('[data-action="END FOCUS"]').click()`);
 await sleep(400);
-check(await run(`document.querySelector("#state-label").textContent`) === "Short break", "END FOCUS starts the earned short break");
+await run(`window.__sessions = pomodoro.timer.data.sessions.length; document.querySelector('[data-action="TAKE SHORT BREAK"]').click()`);
+await sleep(400);
+check(await run(`document.querySelector("#state-label").textContent === "Short break"
+  && document.querySelector("#earned").textContent.startsWith("Focus so far")`), "a short break runs inside the focus session");
 await shot("2-break");
 await run(`document.querySelector('[data-action="END BREAK"]').click()`);
-check(await run(`pomodoro.timer.state.phase`) === "idle", "END BREAK returns to idle");
+check(await run(`pomodoro.timer.state.phase === "running" && pomodoro.timer.state.kind === "focus" && pomodoro.timer.data.sessions.length === window.__sessions`),
+  "ending the break continues the same focus session");
+await run(`document.querySelector('[data-action="END FOCUS"]').click()`);
+check(await run(`document.querySelector("dialog").open && document.querySelector("dialog").textContent.includes("Break time left")`),
+  "END FOCUS with break time left asks whether to keep it");
+await shot("2b-break-left");
+await run(`document.querySelector('dialog button[value="clear"]').click()`);
+check(await run(`pomodoro.timer.state.phase === "idle" && pomodoro.timer.earnedSeconds("short") === 0`), "Stop and clear it clears the break time");
 check(await run(`(() => {
   const session = pomodoro.timer.data.sessions.at(-1);
   return session.task === "Chemistry" && session.subject === pomodoro.timer.data.subjects[0].id && session.category === "0";
@@ -166,7 +175,7 @@ for (const [section, heading] of [["Insights", "Productivity insights"], ["Data"
 await run(`document.querySelector('[data-section="Subjects & categories"]').click();
   const panel = document.querySelector('[data-list="subjects"]');
   const color = panel.querySelector('input[type="color"]'); color.value = "#ff0000"; color.dispatchEvent(new Event("change", { bubbles: true }));
-  panel.querySelector('[data-edit-item]').click();
+  panel.querySelector('[data-item] b').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
   document.querySelector("#f-name").value = "Physics"; document.querySelector('dialog button[value="save"]').click();
   document.querySelector('[data-page="History"]').click();`);
 check(await run(`pomodoro.timer.data.subjects[0].color`) === "#ff0000", "a subject's color changes from Data");
@@ -239,8 +248,17 @@ check(await run(`document.querySelector('[data-span="Month"]').getAttribute("ari
 await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="Subjects & categories"]').click();
   document.querySelector('[data-list="subjects"] [data-add]').click(); document.querySelector("#f-name").value = "Art";
   document.querySelector('dialog button[value="save"]').click();
-  document.querySelector('[data-list="subjects"] [data-move-item][data-step="-1"]').click();`);
-check(await run(`pomodoro.timer.data.subjects.map((s) => s.name).join(",")`) === "Art,Physics", "the up arrow moves a subject up");
+`);
+{
+  const [x, y, target] = await run(`(() => { const items = document.querySelectorAll('[data-list="subjects"] [data-item]');
+    const a = items[1].querySelector("b").getBoundingClientRect(); const b = items[0].getBoundingClientRect();
+    return [a.left + 5, a.top + a.height / 2, b.top + 4]; })()`);
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+  await sleep(550);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y: target, button: "left", buttons: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y: target, button: "left", buttons: 0, clickCount: 1 });
+}
+check(await run(`pomodoro.timer.data.subjects.map((s) => s.name).join(",")`) === "Art,Physics", "holding and dragging moves a subject up");
 check(await run(`[...document.querySelectorAll("#subject option, [data-list=subjects] b")].length >= 2
   && [...document.querySelectorAll("[data-list=subjects] b")].map((b) => b.textContent).join(",") === "Art,Physics"`), "the list shows the new order");
 await run(`window.confirm = () => true; document.querySelector('[data-list="subjects"] [data-delete-item]').click();`);

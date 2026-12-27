@@ -212,3 +212,7 @@ dialog h2 { margin: 0; }
 .list-panel .card input[type="color"] { width: 40px; height: 34px; border: 0; padding: 0; background: none; cursor: pointer; }
 @media (max-width: 760px) { .lists { grid-template-columns: 1fr; } }
 
+
+.break-block.inner { z-index: 2; }
+.list-item { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; }
+.list-item.dragging { cursor: grabbing; outline: 2px solid var(--focus); box-shadow: 0 6px 18px rgba(0, 0, 0, .25); }

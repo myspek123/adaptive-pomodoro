@@ -36,17 +36,29 @@ export function daysBetween(first, last) {
   return Math.round((parseDay(last) - parseDay(first)) / 86400000);
 }
 
+function interruptions(row) {
+  // Pauses and the breaks taken inside the session, in time order.
+  return [...row.pauses.map(([a, b]) => ["pause", a, b ?? row.end]),
+    ...(row.breaks ?? []).filter(([a]) => a < row.end).map(([a, b]) => ["break", a, Math.min(b, row.end)])]
+    .sort((x, y) => x[1] - y[1]);
+}
+
+function focusPieces(row) {
+  const pieces = [];
+  let cursor = row.start;
+  for (const [, start, end] of interruptions(row)) {
+    if (start > cursor) pieces.push([cursor, start]);
+    cursor = Math.max(cursor, end);
+  }
+  if (row.end > cursor) pieces.push([cursor, row.end]);
+  return pieces;
+}
+
 export function dailyTotals(sessions) {
   const result = {};
   for (const row of sessions) {
-    // Pause intervals split active time across local midnight.
-    let cursor = row.start;
-    const pieces = [];
-    for (const [start, end] of row.pauses) {
-      pieces.push([cursor, start]);
-      cursor = end ?? row.end;
-    }
-    pieces.push([cursor, row.end]);
+    // Focus pieces split active time across local midnight.
+    const pieces = focusPieces(row);
     const measured = pieces.reduce((sum, [a, b]) => sum + Math.max(0, b - a), 0);
     if (!measured) {
       const day = localDay(row.start);
@@ -80,15 +92,8 @@ export function dayBlocks(sessions, iso) {
   const [begin, finish] = dayWindow(iso);
   const blocks = [];
   for (const row of sessions) {
-    let cursor = row.start;
-    const pieces = [];
-    for (let [start, end] of row.pauses) {
-      end ??= row.end;
-      pieces.push(["focus", cursor, start], ["pause", start, end]);
-      cursor = end;
-    }
-    pieces.push(["focus", cursor, row.end]);
-    for (const [start, end] of row.breaks ?? []) pieces.push(["break", start, end]);
+    const pieces = [...focusPieces(row).map(([a, b]) => ["focus", a, b]), ...row.pauses.map(([a, b]) => ["pause", a, b ?? row.end]),
+      ...(row.breaks ?? []).map(([a, b]) => ["break", a, b])];
     for (let [kind, start, end] of pieces) {
       start = Math.max(start, begin);
       end = Math.min(end, finish);

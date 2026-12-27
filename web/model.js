@@ -1,4 +1,4 @@
-// Deadline-based timer. A port of the desktop model.py; the saved data format is the same,
+﻿// Deadline-based timer. A port of the desktop model.py; the saved data format is the same,
 // so a desktop backup restores here and a web backup restores on the desktop.
 
 export function uid() {
@@ -54,9 +54,9 @@ export function normalize(raw) {
   data.version ??= 1;
   if (data.version !== 1) throw new Error("This data needs a newer app version.");
   const previous = data.settings ?? {};
-  // Fixed behaviour: END FOCUS starts the earned break; focus never restarts on its own.
+  // Fixed behaviour: breaks happen inside one focus session, which only END FOCUS ends.
   data.settings = { ...DEFAULTS, ...previous, ...alertPreferences(previous), ...breakPreferences(previous),
-    earned_breaks: true, auto_break: true, auto_focus: false };
+    earned_breaks: true, auto_break: false, auto_focus: false };
   for (const key of ["sound", "short_ratio", "long_ratio"]) delete data.settings[key];
   data.categories ??= CATEGORIES.map((name, i) => ({ id: String(i), name, color: COLORS[i] }));
   for (const field of ["sessions", "plans", "rests", "subjects"]) data[field] ??= [];
@@ -92,7 +92,7 @@ export class Timer {
     const draft = focusMetadata({ ...this.focusDraft, ...changes });
     this.data.focus_draft = draft;
     const active = this.state;
-    if (active.kind === "focus" && ["countdown", "running", "paused"].includes(active.phase)) {
+    if (active.kind === "focus" && ["countdown", "running", "paused", "break"].includes(active.phase)) {
       active.details = { ...active.details, ...draft };
     }
     this.save();
@@ -100,6 +100,7 @@ export class Timer {
 
   remaining() {
     const s = this.state;
+    if (s.phase === "break") return Math.max(0, s.brk.deadline - this.clock());
     if (s.phase === "paused") return s.left;
     if ("deadline" in s) return Math.max(0, s.deadline - this.clock());
     if (s.phase === "ready") return this.settings[s.kind];
@@ -108,15 +109,55 @@ export class Timer {
 
   elapsed(now) {
     const s = this.state;
-    if (s.kind !== "focus" || !["running", "paused"].includes(s.phase)) return 0;
+    if (s.kind !== "focus" || !["running", "paused", "break"].includes(s.phase)) return 0;
     now ??= this.clock();
     const extra = s.phase === "running" ? Math.max(0, now - s.resumed) : 0;
     return s.accrued + extra;
   }
 
   earnedSeconds(kind, now) {
-    const active = this.state.config?.earned_breaks ? this.elapsed(now) : 0;
-    return Math.floor((this.data.credit + active) / breakRatio(this.settings, kind));
+    // Credit is focus time not yet spent on breaks. A running break spends it as it goes.
+    const s = this.state;
+    now ??= this.clock();
+    let credit = this.data.credit;
+    if (s.kind === "focus" && s.config?.earned_breaks) credit += this.elapsed(now) - (s.banked ?? 0);
+    if (s.phase === "break") credit -= Math.max(0, now - s.brk.start) * s.brk.ratio;
+    return Math.max(0, Math.floor(credit / breakRatio(this.settings, kind)));
+  }
+
+  bank(now) {
+    // Move focus time counted so far into the break credit.
+    const s = this.state;
+    const elapsed = this.elapsed(now);
+    this.data.credit += elapsed - (s.banked ?? 0);
+    s.banked = elapsed;
+  }
+
+  startBreak(kind, now) {
+    const s = this.state;
+    if (s.phase === "paused") s.pauses.at(-1)[1] = now;
+    else s.accrued += Math.max(0, now - s.resumed);
+    s.resumed = now;
+    this.bank(now);
+    const planned = this.earnedSeconds(kind, now);
+    Object.assign(s, { phase: "break", brk: { kind, start: now, deadline: now + planned, ratio: breakRatio(this.settings, kind), warned: false } });
+  }
+
+  endBreak(at) {
+    // Focus picks up again from the moment the break ends.
+    const s = this.state;
+    const used = Math.max(0, at - s.brk.start);
+    this.data.credit = Math.max(0, this.data.credit - used * s.brk.ratio);
+    if (used >= 1) (s.breaks ??= []).push([s.brk.start, at]);
+    delete s.brk;
+    Object.assign(s, { phase: "running", resumed: at });
+  }
+
+  keepBreakTime(keep) {
+    // After END FOCUS: keep the leftover break time for the next focus, or clear it.
+    if (keep) this.data.credit_until = this.clock() + 3600;
+    else { this.data.credit = 0; delete this.data.credit_until; }
+    this.save();
   }
 
   queue(kind, now, details = {}, parent = null, automatic = false) {
@@ -156,17 +197,17 @@ export class Timer {
       let actual = s.accrued;
       if (s.phase === "running") actual += Math.max(0, now - s.resumed);
       else if (s.pauses.length && s.pauses.at(-1)[1] === null) s.pauses.at(-1)[1] = now;
-      const row = { id: s.id, start: s.start, end: now, actual, planned: s.planned, break_seconds: 0,
-        break_status: "pending", pauses: s.pauses, status, task: "", subject: "", category: "", notes: "",
+      const breaks = s.breaks ?? [];
+      const row = { id: s.id, start: s.start, end: now, actual, planned: s.planned,
+        break_seconds: breaks.reduce((sum, [a, b]) => sum + b - a, 0), break_status: breaks.length ? "completed" : "pending",
+        pauses: s.pauses, breaks, status, task: "", subject: "", category: "", notes: "",
         quality: null, plan: "", extensions: s.extensions ?? 0, ...s.details };
       this.data.sessions.push(row);
       this.data.focus_draft = focusMetadata({});
       if (s.config.earned_breaks) {
-        this.data.credit += actual;
+        this.bank(now);
+        this.data.credit_until = now + 3600;
         this.data.timer = { phase: "idle" };
-        if (earnedBreak) this.queue(earnedBreak, now, {}, s.id, true);
-        else if (auto && this.settings.auto_break && this.earnedSeconds("short", now) >= 1)
-          this.queue("short", now, {}, s.id, true);
         return;
       }
       this.data.count += Number(status === "completed");
@@ -196,6 +237,29 @@ export class Timer {
   tick() {
     const now = this.clock();
     const s = this.state;
+    if (s.phase === "break") {
+      if (now >= s.brk.deadline) {
+        const label = s.brk.kind === "short" ? "Short break" : "Long break";
+        const deadline = s.brk.deadline;
+        this.endBreak(deadline);
+        if (now - deadline > 300) {
+          // Away for a while: don't count that time as focus.
+          Object.assign(s, { phase: "paused" });
+          s.pauses.push([s.resumed, null]);
+          this.save();
+          this.notify(`${label} over. Focus is paused.`, s.config);
+          return;
+        }
+        this.save();
+        this.notify(`${label} over. Focus continues.`, { ...s.config, silent: true });
+        this.sound("start", s.config);
+      } else if (!s.brk.warned && s.brk.deadline - now <= s.config.warning) {
+        s.brk.warned = true;
+        this.save();
+        this.notify(`Break ends in ${Math.max(1, Math.round(s.brk.deadline - now))} seconds`, s.config);
+      }
+      return;
+    }
     if (!["running", "countdown"].includes(s.phase)) return;
     if (s.phase === "running" && s.kind === "focus" && s.config.earned_breaks) return;
     if (now >= s.deadline) {
@@ -231,12 +295,19 @@ export class Timer {
     const cfg = phase === "ready" ? this.settings : (s.config ?? this.settings);
     if (action === "TAKE SHORT BREAK" || action === "TAKE LONG BREAK") {
       const target = action === "TAKE SHORT BREAK" ? "short" : "long";
-      if (!this.settings.earned_breaks || this.earnedSeconds(target, now) < 1) return false;
-      if (kind === "focus" && ["running", "paused"].includes(phase) && cfg.earned_breaks)
-        this.finish(now, "completed", true, target);
-      else if (phase === "idle") this.queue(target, now, {}, this.data.sessions.at(-1)?.id ?? null, true);
-      else return false;
+      if (kind !== "focus" || !["running", "paused"].includes(phase) || this.earnedSeconds(target, now) < 1) return false;
+      this.startBreak(target, now);
+      this.save();
+      this.sound("start", cfg);
+      return true;
+    } else if (action === "END BREAK" && kind === "focus" && phase === "break") {
+      this.endBreak(now);
+      this.save();
+      this.sound("start", cfg);
+      return true;
     } else if (action === "START FOCUS" && phase === "idle") {
+      if (this.data.credit_until && now > this.data.credit_until) this.data.credit = 0;
+      delete this.data.credit_until;
       this.queue("focus", now, details, null, true);
     } else if (action === "START BREAK" && phase === "ready" && kind !== "focus") {
       if (s.config?.earned_breaks === false) this.begin(now);
@@ -248,7 +319,8 @@ export class Timer {
     } else if (action === "RESUME" && phase === "paused") {
       s.pauses.at(-1)[1] = now;
       Object.assign(s, { phase: "running", resumed: now, deadline: now + s.left });
-    } else if (action === "END FOCUS" && kind === "focus" && ["running", "paused"].includes(phase)) {
+    } else if (action === "END FOCUS" && kind === "focus" && ["running", "paused", "break"].includes(phase)) {
+      if (phase === "break") this.endBreak(now);
       this.finish(now, "ended");
     } else if (action === "CANCEL COUNTDOWN" && phase === "countdown") {
       if (kind === "focus" || "ratio" in s) this.data.timer = { phase: "idle" };
@@ -284,8 +356,9 @@ export class Timer {
     const cfg = phase === "ready" ? this.settings : (s.config ?? this.settings);
     const breaks = ["short", "long"].filter((k) => this.settings.earned_breaks && this.earnedSeconds(k) >= 1)
       .map((k) => `TAKE ${k.toUpperCase()} BREAK`);
-    if (phase === "idle") return ["START FOCUS", ...breaks];
+    if (phase === "idle") return ["START FOCUS"];
     if (phase === "countdown") return ["CANCEL COUNTDOWN"];
+    if (kind === "focus" && phase === "break") return ["END BREAK", "END FOCUS"];
     if (kind === "focus") {
       const first = [phase === "paused" ? "RESUME" : "PAUSE", "END FOCUS"];
       if (cfg.earned_breaks) return [...first, ...breaks];

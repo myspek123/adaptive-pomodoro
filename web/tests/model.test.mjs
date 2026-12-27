@@ -21,7 +21,6 @@ function setup(raw = {}) {
 
 test("stopwatch earns breaks and spends only the time used", () => {
   const env = setup();
-  Object.assign(env.timer.settings, { earned_breaks: true, auto_focus: true });
   env.timer.command("START FOCUS", { task: "Reading" });
   env.advance(15);
   assert.equal(env.timer.elapsed(), 15);
@@ -34,25 +33,64 @@ test("stopwatch earns breaks and spends only the time used", () => {
   assert.equal(env.timer.remaining(), 3);
   env.advance(1);
   env.timer.command("END BREAK");
-  assert.equal(env.timer.state.phase, "idle");
+  assert.deepEqual([env.timer.state.phase, env.timer.state.kind], ["running", "focus"]);
   assert.equal(env.timer.data.credit, 10);
+  env.timer.command("END FOCUS");
   assert.equal(env.timer.data.sessions[0].breaks.length, 1);
+  assert.equal(env.timer.data.sessions[0].actual, 15);
 });
 
-test("END FOCUS starts the earned short break when auto break is on", () => {
+test("a break that runs out returns to the same focus; only END FOCUS ends it", () => {
   const env = setup();
-  Object.assign(env.timer.settings, { earned_breaks: true, auto_break: true, auto_focus: true });
   env.timer.command("START FOCUS", { task: "Essay" });
   env.advance(25 * 60);
-  assert.ok(env.timer.command("END FOCUS"));
-  assert.deepEqual([env.timer.state.phase, env.timer.state.kind], ["running", "short"]);
+  assert.ok(env.timer.command("TAKE SHORT BREAK"));
+  assert.equal(env.timer.state.phase, "break");
   assert.equal(env.timer.remaining(), 300);
+  const breakStart = env.now;
   env.advance(301);
   assert.deepEqual([env.timer.state.phase, env.timer.state.kind], ["running", "focus"]);
-  env.timer.settings.auto_break = false;
-  env.advance(60);
-  env.timer.command("END FOCUS");
+  assert.equal(env.timer.data.sessions.length, 0);
+  assert.equal(env.alerts.at(-1)[0], "Short break over. Focus continues.");
+  env.timer.setFocusDetails({ subject: "math" });
+  env.advance(600);
+  assert.equal(env.timer.elapsed(), 25 * 60 + 601);
+  assert.ok(env.timer.command("END FOCUS"));
+  const [row] = env.timer.data.sessions;
+  assert.equal(env.timer.data.sessions.length, 1);
+  assert.deepEqual(row.breaks, [[breakStart, breakStart + 300]]);
+  assert.equal(row.subject, "math");
   assert.equal(env.timer.state.phase, "idle");
+});
+
+test("leftover break time is kept for an hour, or cleared on request", () => {
+  const env = setup();
+  env.timer.command("START FOCUS");
+  env.advance(25 * 60);
+  env.timer.command("END FOCUS");
+  assert.equal(env.timer.earnedSeconds("short"), 300);
+  env.advance(30 * 60);
+  env.timer.command("START FOCUS");
+  assert.equal(env.timer.earnedSeconds("short"), 300);
+  env.timer.command("END FOCUS");
+  env.advance(2 * 3600);
+  env.timer.command("START FOCUS");
+  assert.equal(env.timer.earnedSeconds("short"), 0);
+  env.advance(25 * 60);
+  env.timer.command("END FOCUS");
+  env.timer.keepBreakTime(false);
+  assert.equal(env.timer.earnedSeconds("short"), 0);
+});
+
+test("coming back long after a break ended pauses focus instead of counting the time away", () => {
+  const env = setup();
+  env.timer.command("START FOCUS");
+  env.advance(25 * 60);
+  env.timer.command("TAKE SHORT BREAK");
+  env.now += 3600;
+  env.timer.tick();
+  assert.equal(env.timer.state.phase, "paused");
+  assert.equal(env.timer.elapsed(), 25 * 60);
 });
 
 test("editing a running focus title persists it without losing its scheduled block", () => {
@@ -84,20 +122,6 @@ test("legacy fixed mode becomes an earned-break stopwatch, including already run
 test("the stopwatch adds hours only after reaching an hour", () => {
   assert.deepEqual([0, 3599, 3600, 3660, 43200 + 184].map(clock),
     ["00:00", "59:59", "1h 00:00", "1h 01:00", "12h 03:04"]);
-});
-
-test("a title entered during a break applies to the next automatically started focus", () => {
-  const env = setup();
-  Object.assign(env.timer.settings, { auto_break: true, auto_focus: true });
-  env.timer.setFocusDetails({ task: "Reading" });
-  env.timer.command("START FOCUS");
-  env.advance(25 * 60);
-  env.timer.command("END FOCUS");
-  env.timer.setFocusDetails({ task: "Homework", category: "0" });
-  env.advance(300);
-  assert.equal(env.timer.state.kind, "focus");
-  assert.equal(env.timer.state.details.task, "Homework");
-  assert.equal(env.timer.data.sessions[0].task, "Reading");
 });
 
 test("fixed timer completes once and warns once", () => {
@@ -145,6 +169,14 @@ test("daily totals split a session at midnight", () => {
   const midnight = new Date(2026, 11, 21).getTime() / 1000;
   const totals = dailyTotals([{ start: midnight - 600, end: midnight + 600, actual: 1200, pauses: [] }]);
   assert.deepEqual(totals, { "2026-12-20": 600, "2026-12-21": 600 });
+});
+
+test("breaks inside a session are not counted as focus", () => {
+  const day = "2026-12-21";
+  const [begin] = dayWindow(day);
+  const row = { start: begin + 3600, end: begin + 7200, actual: 3000, pauses: [], breaks: [[begin + 4800, begin + 5400]] };
+  assert.deepEqual(dayBlocks([row], day).map((b) => [b.kind, b.start - begin, b.end - begin]),
+    [["focus", 3600, 4800], ["break", 4800, 5400], ["focus", 5400, 7200]]);
 });
 
 test("weekday plans repeat Monday to Friday", () => {
