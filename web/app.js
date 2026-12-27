@@ -1,4 +1,4 @@
-﻿import {
+import {
   addDays, clock, dailyTotals, dayBlocks, dayWindow, focusText, fullDate, hhmm, isoDate, localDay,
   occurrences, parseDay, ranked, streaks, today, weekStart,
 } from "./analysis.js";
@@ -7,6 +7,7 @@ import { playAlert, unlockAudio } from "./sound.js";
 
 const KEY = "adaptive-pomodoro";
 const FONTS = {
+  Book: '"Times New Roman", Times, serif',
   Clean: '"Segoe UI", system-ui, sans-serif',
   Friendly: '"Trebuchet MS", "Segoe UI", sans-serif',
   Wide: 'Verdana, "Segoe UI", sans-serif',
@@ -19,15 +20,14 @@ const CORNERS = { Sharp: 2, Soft: 8, Round: 16 };
 const look = (bg, panel, line, ink, muted, focus, brk, font = "Clean", size = "Medium", corners = "Soft", digits = "Monospace") =>
   ({ bg, panel, line, ink, muted, focus, break: brk, font, size, corners, digits });
 const THEMES = {
+  Paper: look("#ece7dd", "#f5f1e9", "#d6cebf", "#34302a", "#6f675b", "#4f6f58", "#5f6f9a", "Book", "Medium", "Sharp", "Same as text"),
+  Linen: look("#e8e3da", "#f1ede6", "#d3cbbd", "#3a352f", "#736b60", "#8a5c43", "#5d7686", "Classic", "Medium", "Soft", "Same as text"),
+  Stone: look("#e4e5e1", "#eeefeb", "#cfd1cb", "#33373a", "#686d70", "#4c6a63", "#6c6a96", "Classic", "Medium", "Sharp", "Same as text"),
+  Sage: look("#e5e9e1", "#eff2eb", "#cdd5c7", "#2f352e", "#667063", "#5b7651", "#857399", "Book", "Medium", "Soft", "Same as text"),
   Midnight: look("#19192b", "#24243c", "#383956", "#f7f4ff", "#c5c2dd", "#c5ee89", "#acaeff"),
   Charcoal: look("#191816", "#24221f", "#34302b", "#f3ede4", "#bab0a4", "#e3ae93", "#b2c7a0"),
-  Forest: look("#171e1a", "#222c25", "#354438", "#edf1e9", "#b4c3b4", "#e3ae93", "#b2c7a0"),
   Slate: look("#1a1e23", "#242b33", "#364453", "#edf1f7", "#b3bfce", "#e3ae93", "#b2c7a0"),
-  Neon: look("#0d0d14", "#181826", "#2c2c45", "#ffffff", "#b9b9d6", "#39ff88", "#ff4fd8", "Friendly", "Medium", "Round", "Bold"),
-  Ocean: look("#0f1d2b", "#172a3d", "#26415c", "#eaf4ff", "#a9c2da", "#5ce1e6", "#ffcf5c", "Clean", "Medium", "Round"),
-  Sunset: look("#2a1520", "#3a1f2c", "#56303f", "#fff1ea", "#e3bfc4", "#ffb35c", "#c9a2ff", "Friendly", "Medium", "Soft"),
-  Paper: look("#f4f1ea", "#ffffff", "#ddd6c8", "#1e1b16", "#5f574b", "#2f7d4f", "#4b5bd6", "Classic", "Medium", "Sharp", "Same as text"),
-  Mono: look("#111111", "#1c1c1c", "#333333", "#f2f2f2", "#b0b0b0", "#ffffff", "#9a9a9a", "Coder", "Medium", "Sharp"),
+  Mono: look("#161616", "#1f1f1f", "#343434", "#e9e9e9", "#adadad", "#e9e9e9", "#9a9a9a", "Coder", "Medium", "Sharp"),
 };
 const LOOK_KEYS = ["bg", "panel", "line", "ink", "muted", "focus", "break"];
 const PAUSED = "#e4c078";
@@ -90,6 +90,12 @@ function currentLook() {
   return { ...(THEMES[settings().theme] ?? THEMES.Midnight), ...(settings().look ?? {}) };
 }
 
+function inkOn(hex) {
+  // Dark text on light colors, white text on dark ones.
+  const [r, g, b] = [1, 3, 5].map((n) => parseInt(hex.slice(n, n + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 ? "#171822" : "#ffffff";
+}
+
 function applyTheme() {
   const current = currentLook();
   const root = document.documentElement.style;
@@ -98,6 +104,7 @@ function applyTheme() {
   root.setProperty("--size", `${SIZES[current.size] ?? 16}px`);
   root.setProperty("--radius", `${CORNERS[current.corners] ?? 8}px`);
   root.setProperty("--digits-font", DIGITS[current.digits] ?? DIGITS.Monospace);
+  root.setProperty("--on-focus", inkOn(current.focus));
   document.querySelector('meta[name="theme-color"]').content = current.bg;
 }
 
@@ -123,6 +130,7 @@ function navigate(page) {
   const menuWasOpen = menuToggle.getAttribute("aria-expanded") === "true";
   setMenuOpen(false);
   ui.page = page;
+  if (page === "Calendar") ui.span = "Month";
   sessionStorage.setItem("page", page);
   render();
   if (menuWasOpen) menuToggle.focus();
@@ -244,6 +252,8 @@ function paintTimer() {
   digits.classList.toggle("with-hours", seconds >= 3600);
   const color = s.phase === "paused" ? PAUSED : kind === "focus" ? "var(--focus)" : "var(--break)";
   card.style.setProperty("--state", color);
+  const solid = s.phase === "paused" ? PAUSED : currentLook()[kind === "focus" ? "focus" : "break"];
+  card.style.setProperty("--on-state", inkOn(solid));
   const planned = (s.planned ?? settings().focus) + (s.extensions ?? 0);
   const progress = document.getElementById("progress");
   progress.style.visibility = stopwatch || ["idle", "ready", "countdown"].includes(s.phase) ? "hidden" : "visible";
@@ -609,7 +619,7 @@ function drawTimeline(box, days, windows, blocks, plans) {
   const compact = width < 720;
   const height = window.innerHeight - box.getBoundingClientRect().top - window.scrollY - 64;
   const gutter = compact ? 50 : 64;
-  const header = days.length > 1 ? (compact ? 42 : 30) : 0;
+  const header = days.length > 1 ? 30 : 0;
   const busy = new Set();
   days.forEach((_, i) => {
     const begin = windows[i][0];
@@ -618,13 +628,9 @@ function drawTimeline(box, days, windows, blocks, plans) {
       for (let h = Math.floor((start - begin) / 3600); h <= Math.floor((end - begin - 1) / 3600); h++) if (h >= 0 && h < 24) busy.add(h);
     }
   });
-  // Sleep hours are left out unless something happened in them.
-  const { sleep_from: from, sleep_to: to } = settings();
-  const asleep = (h) => { const clockHour = (7 + h) % 24; return from <= to ? clockHour >= from && clockHour < to : clockHour >= from || clockHour < to; };
-  if (!busy.size) for (let h = 0; h < 24; h++) if (!asleep(h)) busy.add(h);
+  if (!busy.size) for (let h = 0; h < 24; h++) busy.add(h);
   const rows = [];
   for (let h = 0; h < 24; h++) {
-    if (!busy.has(h) && asleep(h)) continue;
     if (busy.has(h)) rows.push({ first: h, last: h + 1, active: true });
     else if (rows.length && !rows.at(-1).active) rows.at(-1).last = h + 1;
     else rows.push({ first: h, last: h + 1, active: false });
@@ -645,7 +651,7 @@ function drawTimeline(box, days, windows, blocks, plans) {
   box.style.height = `${y + 4}px`;
   const column = (width - gutter - 6) / days.length;
   const parts = [];
-  const hourLabel = (offset) => hhmm(windows[0][0] + offset * 3600).slice(0, compact ? 2 : 5);
+  const hourLabel = (offset) => hhmm(windows[0][0] + offset * 3600);
   for (const row of rows) {
     if (row.active) {
       parts.push(`<div class="hour-line" style="left:${gutter}px;right:6px;top:${row.top}px"></div>`,
@@ -656,10 +662,8 @@ function drawTimeline(box, days, windows, blocks, plans) {
     const x0 = gutter + i * column;
     parts.push(`<div class="col-line" style="left:${x0}px;top:${header}px;height:${y - header}px"></div>`);
     if (header) {
-      const weekday = parseDay(day).toLocaleString("en-GB", { weekday: "short" });
-      const label = compact ? `<span class="dow">${weekday.slice(0, 2)}</span><span class="dom">${Number(day.slice(8))}</span>`
-        : `${weekday} ${day.slice(8)}`;
-      parts.push(`<div class="day-head ${day === today() ? "today" : ""}" data-day="${day}" style="left:${x0}px;width:${column}px;top:3px">${label}</div>`);
+      const label = parseDay(day).toLocaleString("en-GB", { weekday: "short" }) + " " + day.slice(8);
+      parts.push(`<div class="day-head ${day === today() ? "today" : ""}" data-day="${day}" style="left:${x0}px;width:${column}px;top:4px">${label}</div>`);
     }
     const begin = windows[i][0];
     const events = [];
@@ -700,13 +704,14 @@ function drawTimeline(box, days, windows, blocks, plans) {
     }
     for (const { row, top, bottom, paused, marks } of sessions.values()) {
       const cat = categoryRow(row.category);
-      const title = sessionTitle(row);
+      const tags = [subjectName(row.subject), cat.name].filter(Boolean).join(" · ");
       const span = `${hhmm(row.start)}–${hhmm(row.end)}`;
       const detail = `${span} · ${focusText(row.actual)}${paused ? ` · paused ${focusText(paused)}` : ""}`;
-      addEvent(top, bottom, compact ? 62 : 44, (left, w, displayTop, height) => {
-        parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(title)} · ${detail}"
+      addEvent(top, bottom, 44, (left, w, displayTop, height) => {
+        parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(row.task || "Untitled focus")} · ${detail} · ${esc(tags)}"
           style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;background:${esc(cat.color)}">
-          <div class="block-heading"><div class="t">${esc(title)}</div></div><div class="l">${detail}</div></div>`);
+          <div class="block-heading"><div class="t">${esc(row.task || "Untitled focus")}</div>
+          <div class="block-category">${esc(tags)}</div></div><div class="l">${detail}</div></div>`);
         for (const [a, b] of marks) {
           parts.push(`<div class="pause-mark" style="left:${left}px;top:${a}px;height:${b - a}px;background:${shade(cat.color)}"></div>`);
         }
@@ -835,9 +840,11 @@ function listPanel(kind) {
   return `<section class="list-panel" data-list="${kind}">
     <div class="row"><h2 style="margin:0">${title}</h2><span class="spacer"></span>
       <button class="btn icon" data-add title="Add ${one}" aria-label="Add ${one}">+</button></div>
-    <div style="margin-top:8px">${data()[kind].map((item) => `<div class="card">
+    <div style="margin-top:8px">${data()[kind].map((item, index, list) => `<div class="card">
       <input type="color" data-color="${esc(item.id)}" value="${esc(item.color)}" title="Change color" aria-label="Color of ${esc(item.name)}">
       <div class="grow"><b>${esc(item.name)}</b></div>
+      ${index ? `<button class="btn icon" data-move-item="${esc(item.id)}" data-step="-1" title="Move up" aria-label="Move ${esc(item.name)} up">↑</button>` : ""}
+      ${index < list.length - 1 ? `<button class="btn icon" data-move-item="${esc(item.id)}" data-step="1" title="Move down" aria-label="Move ${esc(item.name)} down">↓</button>` : ""}
       <button class="btn icon" data-edit-item="${esc(item.id)}" title="Rename ${one}" aria-label="Rename ${esc(item.name)}">✏️</button>
       <button class="btn icon" data-delete-item="${esc(item.id)}" title="Delete ${one}" aria-label="Delete ${esc(item.name)}">🗑️</button></div>`).join("")
       || `<p class="muted">No ${title.toLowerCase()} yet.</p>`}</div></section>`;
@@ -851,7 +858,7 @@ function dataView(target) {
       <button class="btn" id="backup">Save backup</button></div>
     <div class="card"><div class="grow"><div class="title">Restore a backup</div><div class="muted">Replaces the data on this device. Desktop backups work too.</div></div>
       <button class="btn" id="restore">Choose backup</button><input type="file" id="file" accept=".json" hidden></div>
-    <div class="lists">${listPanel("subjects")}${listPanel("categories")}</div>`;
+`;
   target.querySelector("#csv").onclick = exportCsv;
   target.querySelector("#backup").onclick = () => {
     download(`pomodoro-backup-${today()}.json`, JSON.stringify(data(), null, 1), "application/json");
@@ -878,6 +885,10 @@ function dataView(target) {
       setNotice(`Restore failed: ${error.message}`);
     }
   };
+}
+
+function listsView(target) {
+  target.innerHTML = `<h2>Subjects & categories</h2><div class="lists">${listPanel("subjects")}${listPanel("categories")}</div>`;
   for (const panel of target.querySelectorAll("[data-list]")) {
     const kind = panel.dataset.list;
     const find = (id) => data()[kind].find((item) => item.id === id);
@@ -887,6 +898,8 @@ function dataView(target) {
       if (edit) editListItem(kind, find(edit));
       const remove = e.target.closest("[data-delete-item]")?.dataset.deleteItem;
       if (remove) deleteListItem(kind, find(remove));
+      const move = e.target.closest("[data-move-item]");
+      if (move) moveListItem(kind, find(move.dataset.moveItem), Number(move.dataset.step));
     };
     panel.onchange = (e) => {
       const id = e.target.dataset.color;
@@ -896,6 +909,17 @@ function dataView(target) {
       setNotice(`${find(id).name}: color changed.`);
     };
   }
+}
+
+
+function moveListItem(kind, item, step) {
+  // The list order is the order of the Timer and editor dropdowns.
+  const list = data()[kind];
+  const from = list.indexOf(item);
+  list.splice(from, 1);
+  list.splice(from + step, 0, item);
+  timer.save();
+  showSettingsTool();
 }
 
 function editListItem(kind, item) {
@@ -945,6 +969,8 @@ const HINTS = {
   reminder: "Hour of the day to remind you if the streak goal is not reached. 18 is 6 p.m. 0 turns it off.",
 };
 
+let showSettingsTool = () => {};
+
 function settingsView() {
   const s = settings();
   const toggle = (key, title) => row(key, title, `<input type="checkbox" class="switch" name="${key}" ${s[key] ? "checked" : ""}>`);
@@ -968,9 +994,10 @@ function settingsView() {
     Goals: number("daily", "Daily streak goal (hours:minutes)", `${Math.floor(s.daily / 60)}:${pad(s.daily % 60)}`)
       + number("weekly", "Weekly focus goal (minutes)") + number("reminder", "Daily goal reminder (hour)"),
   };
-  const tools = { Insights: insightsView, Data: dataView };
+  const tools = { "Subjects & categories": listsView, Insights: insightsView, Data: dataView };
+  const order = ["Timer", "Subjects & categories", "Appearance", "Alerts", "Goals", "Insights", "Data"];
   main.innerHTML = `<h1>Settings</h1><div class="settings">
-    <nav class="sections" aria-label="Settings">${[...Object.keys(sections), ...Object.keys(tools)].map((n) =>
+    <nav class="sections" aria-label="Settings">${order.map((n) =>
       `<button data-section="${n}">${n}</button>`).join("")}</nav>
     <form id="settings-form"><div class="errors" id="errors" style="color:#ffb4a8"></div>
       ${Object.entries(sections).map(([n, html]) => `<div data-page-section="${n}" hidden><h2>${n}</h2>${html}</div>`).join("")}
@@ -991,6 +1018,7 @@ function settingsView() {
     toolPanel.hidden = !tool;
     if (tool) tool(toolPanel);
   }
+  showSettingsTool = () => showSection(ui.section);
   main.querySelector(".sections").onclick = (e) => {
     const name = e.target.closest("[data-section]")?.dataset.section;
     if (name) showSection(name);
@@ -1049,8 +1077,6 @@ function appearanceHtml() {
   const color = (key, label) => `<div class="setting"><div class="what"><b>${label}</b></div>
     <div class="control"><input type="color" data-look="${key}" value="${current[key]}" aria-label="${label}"></div></div>`;
   const line = (label, control) => `<div class="setting"><div class="what"><b>${label}</b></div><div class="control">${control}</div></div>`;
-  const hours = (key) => `<select class="field" data-sleep="${key}">${Array.from({ length: 24 }, (_, h) =>
-    `<option value="${h}" ${h === s[key] ? "selected" : ""}>${pad(h)}:00</option>`).join("")}</select>`;
   return `<div class="look-grid">${Object.entries(THEMES).map(([name, t]) => `<button type="button" class="look-card ${name === s.theme ? "on" : ""}"
       data-template="${name}" style="background:${t.bg};color:${t.ink};font-family:${FONTS[t.font]}">${name}
       <div class="chips"><span style="background:${t.focus}"></span><span style="background:${t.break}"></span><span style="background:${t.panel}"></span></div></button>`).join("")}</div>
@@ -1058,7 +1084,6 @@ function appearanceHtml() {
     ${line("Corners", select("corners", CORNERS))}
     ${color("focus", "Focus color")}${color("break", "Break color")}${color("bg", "Background")}${color("panel", "Panels")}
     ${color("line", "Lines and buttons")}${color("ink", "Text")}${color("muted", "Secondary text")}
-    ${line("Calendar skips sleep hours", `${hours("sleep_from")} to ${hours("sleep_to")}`)}
     <div class="row" style="margin-top:8px"><button type="button" class="btn" data-reset-look>Undo my changes to ${esc(s.theme)}</button></div>`;
 }
 

@@ -29,11 +29,11 @@ button, input, select, textarea { font: inherit; color: var(--ink); }
   cursor: pointer; min-height: 42px; font-size: 15px; color: var(--ink);
 }
 .btn:hover { background: var(--line); }
-.btn.on { background: var(--focus); border-color: var(--focus); color: var(--dark-ink); font-weight: 600; }
+.btn.on { background: var(--focus); border-color: var(--focus); color: var(--on-focus, var(--dark-ink)); font-weight: 600; }
 .btn.icon { padding: 6px 10px; min-width: 42px; font-size: 17px; }
-.btn.primary { background: var(--focus); color: var(--dark-ink); border-color: var(--focus); font-weight: 700; }
+.btn.primary { background: var(--focus); color: var(--on-focus, var(--dark-ink)); border-color: var(--focus); font-weight: 700; }
 .btn.action { font-size: 16px; font-weight: 700; letter-spacing: .02em; padding: 12px 22px; min-height: 50px; }
-.btn.action:first-child { background: var(--state, var(--focus)); color: var(--dark-ink); border-color: var(--state, var(--focus)); }
+.btn.action:first-child { background: var(--state, var(--focus)); color: var(--on-state, var(--on-focus, var(--dark-ink))); border-color: var(--state, var(--focus)); }
 
 h1 { font-size: 30px; margin: 4px 0 14px; }
 h2 { font-size: 20px; margin: 18px 0 8px; }
@@ -89,7 +89,7 @@ select.field option { background: var(--bg); color: var(--ink); }
 .view-button { border: 0; border-radius: 5px; background: transparent; padding: 4px 10px; min-height: 30px;
   cursor: pointer; color: var(--muted); font-size: 14px; }
 .view-button:hover { background: var(--line); color: var(--ink); }
-.view-button[aria-pressed="true"] { background: var(--focus); color: var(--dark-ink); font-weight: 700; }
+.view-button[aria-pressed="true"] { background: var(--focus); color: var(--on-focus, var(--dark-ink)); font-weight: 700; }
 .calendar-actions .rest-button[aria-pressed="true"] { color: var(--focus); border-color: var(--focus); }
 .schedule-button { display: inline-flex; gap: 6px; align-items: center; justify-content: center; }
 .plus-icon { display: block; position: relative; width: 14px; height: 14px; }
@@ -211,4 +211,4 @@ dialog h2 { margin: 0; }
 .lists { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 20px; }
 .list-panel .card input[type="color"] { width: 40px; height: 34px; border: 0; padding: 0; background: none; cursor: pointer; }
 @media (max-width: 760px) { .lists { grid-template-columns: 1fr; } }
-.block .t { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+

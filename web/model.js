@@ -160,6 +160,7 @@ export class Timer {
         break_status: "pending", pauses: s.pauses, status, task: "", subject: "", category: "", notes: "",
         quality: null, plan: "", extensions: s.extensions ?? 0, ...s.details };
       this.data.sessions.push(row);
+      this.data.focus_draft = focusMetadata({});
       if (s.config.earned_breaks) {
         this.data.credit += actual;
         this.data.timer = { phase: "idle" };
