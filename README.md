@@ -53,6 +53,7 @@ Run `python -m unittest -v` from the app folder. Run `python app.py --smoke --da
 
 The `web` folder is the same app as a web page, for phone and PC. Stage 1 saves on the device in the browser. Stage 2 will sync through one Google Sheet. The saved data format is the desktop format, so backups move both ways.
 
+- Online: https://myspek123.github.io/adaptive-pomodoro/web/ (GitHub Pages, deploys from the main branch on every push).
 - Start on this PC: double-click `Start web version.cmd`, or open http://127.0.0.1:8791/ while it runs.
 - Tests: `node --test tests/model.test.mjs` (timer rules) and `node tests/browser-check.mjs http://127.0.0.1:8791/ <screenshot folder>` (clicks every screen in headless Chrome).
 - Keep screen on: uses the browser Screen Wake Lock, which Chrome on Android supports while the app is open and visible.
