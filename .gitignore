@@ -1,0 +1,7 @@
+Windows/
+*.png
+web-check/
+__pycache__/
+*.spec
+*.pyc
+

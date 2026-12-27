@@ -1,0 +1,271 @@
+﻿// Deadline-based timer. A port of the desktop model.py; the saved data format is the same,
+// so a desktop backup restores here and a web backup restores on the desktop.
+
+export function uid() {
+  return crypto.randomUUID().replaceAll("-", "");
+}
+
+export const COLORS = ["#d5a187", "#a9bc98", "#92b5c8", "#c5a6c8", "#d4b674"];
+export const ALERT_TONES = ["Chime", "Tap", "Pop", "Knock", "Bell"];
+export const BEEP_SPEEDS = ["Quick", "Normal", "Slow"];
+export const CATEGORIES = ["Homework", "Exam prep", "Reading", "Creative projects", "Life admin"];
+export const DEFAULTS = {
+  focus: 1200, short: 300, long: 900, cycle: 3, countdown: 0, warning: 30,
+  auto_focus: false, auto_break: false, mandatory: false, skip: true, shorten: true,
+  extend: true, extend_focus: true, start_sound: "Tap", end_sound: "Chime", volume: 50, silent: false,
+  beeps: 3, beep_speed: "Quick",
+  notifications: true, theme: "Midnight", daily: 30, weekly: 120, reminder: 0,
+  mission: "Show up 3 days", earned_breaks: true,
+  short_work: 25, short_earn: 5, long_work: 30, long_earn: 10, keep_awake: true,
+};
+
+export function alertPreferences(settings) {
+  let legacy = settings.sound ?? "Chime";
+  if (Array.isArray(legacy)) legacy = legacy[0] ?? "Chime";
+  return { start_sound: settings.start_sound ?? "Tap", end_sound: settings.end_sound ?? legacy };
+}
+
+export function breakPreferences(settings) {
+  // Older profiles stored one work-to-break ratio instead of two minute values.
+  const result = {};
+  for (const [kind, earn] of [["short", 5], ["long", 10]]) {
+    if (!(`${kind}_work` in settings) && `${kind}_ratio` in settings) {
+      result[`${kind}_work`] = Math.max(1, Math.round(settings[`${kind}_ratio`] * earn));
+      result[`${kind}_earn`] = earn;
+    }
+  }
+  return result;
+}
+
+export function breakRatio(settings, kind) {
+  return settings[`${kind}_work`] / settings[`${kind}_earn`];
+}
+
+export function normalize(raw) {
+  const data = structuredClone(raw ?? {});
+  data.version ??= 1;
+  if (data.version !== 1) throw new Error("This data needs a newer app version.");
+  const previous = data.settings ?? {};
+  data.settings = { ...DEFAULTS, ...previous, ...alertPreferences(previous), ...breakPreferences(previous) };
+  for (const key of ["sound", "short_ratio", "long_ratio"]) delete data.settings[key];
+  data.categories ??= CATEGORIES.map((name, i) => ({ id: String(i), name, color: COLORS[i] }));
+  for (const field of ["sessions", "plans", "rests"]) data[field] ??= [];
+  data.count ??= 0;
+  data.credit ??= 0;
+  data.presets ??= {};
+  data.reminder_day ??= "";
+  data.timer ??= { phase: "idle" };
+  return data;
+}
+
+export class Timer {
+  constructor(store, { notify = () => {}, sound = () => {}, clock = () => Date.now() / 1000 } = {}) {
+    this.store = store;
+    this.notify = notify;
+    this.sound = sound;
+    this.clock = clock;
+    this.data = normalize(store.load());
+  }
+
+  get state() { return this.data.timer; }
+  get settings() { return this.data.settings; }
+
+  save() { this.store.save(this.data); }
+
+  remaining() {
+    const s = this.state;
+    if (s.phase === "paused") return s.left;
+    if ("deadline" in s) return Math.max(0, s.deadline - this.clock());
+    if (s.phase === "ready") return this.settings[s.kind];
+    return this.settings.focus;
+  }
+
+  elapsed(now) {
+    const s = this.state;
+    if (s.kind !== "focus" || !["running", "paused"].includes(s.phase)) return 0;
+    now ??= this.clock();
+    const extra = s.phase === "running" ? Math.max(0, now - s.resumed) : 0;
+    return s.accrued + extra;
+  }
+
+  earnedSeconds(kind, now) {
+    const active = this.state.config?.earned_breaks ? this.elapsed(now) : 0;
+    return Math.floor((this.data.credit + active) / breakRatio(this.settings, kind));
+  }
+
+  queue(kind, now, details = {}, parent = null, automatic = false) {
+    const config = { ...this.settings };
+    details = { ...details };
+    let planned = details.duration ?? config[kind];
+    delete details.duration;
+    if (config.earned_breaks && kind !== "focus") planned = this.earnedSeconds(kind, now);
+    const state = { phase: "ready", kind, planned, config, details, parent };
+    if (config.earned_breaks && kind !== "focus") state.ratio = breakRatio(config, kind);
+    this.data.timer = state;
+    if (automatic) this.begin(now);
+  }
+
+  begin(now) {
+    const s = this.state;
+    if (s.config.countdown) Object.assign(s, { phase: "countdown", deadline: now + s.config.countdown });
+    else this.activate(now);
+  }
+
+  activate(now) {
+    Object.assign(this.state, { phase: "running", id: uid(), start: now, deadline: now + this.state.planned,
+      accrued: 0, resumed: now, pauses: [], warned: false });
+  }
+
+  soundStart(previousId) {
+    if (this.state.phase === "running" && this.state.id !== previousId) this.sound("start", this.state.config);
+  }
+
+  finish(now, status, auto = true, earnedBreak = null) {
+    const s = this.state;
+    if (s.kind === "focus") {
+      let actual = s.accrued;
+      if (s.phase === "running") actual += Math.max(0, now - s.resumed);
+      else if (s.pauses.length && s.pauses.at(-1)[1] === null) s.pauses.at(-1)[1] = now;
+      const row = { id: s.id, start: s.start, end: now, actual, planned: s.planned, break_seconds: 0,
+        break_status: "pending", pauses: s.pauses, status, task: "", category: "", notes: "",
+        quality: null, plan: "", extensions: s.extensions ?? 0, ...s.details };
+      this.data.sessions.push(row);
+      if (s.config.earned_breaks) {
+        this.data.credit += actual;
+        this.data.timer = { phase: "idle" };
+        if (earnedBreak) this.queue(earnedBreak, now, {}, s.id, true);
+        else if (auto && this.settings.auto_break && this.earnedSeconds("short", now) >= 1)
+          this.queue("short", now, {}, s.id, true);
+        return;
+      }
+      this.data.count += Number(status === "completed");
+      const long = this.data.count >= s.config.cycle;
+      if (long) this.data.count = 0;
+      this.queue(long ? "long" : "short", now, {}, s.id, auto && this.settings.auto_break);
+      return;
+    }
+    const parent = this.data.sessions.find((r) => r.id === s.parent);
+    if (parent) {
+      const length = Math.max(0, now - (s.start ?? now));
+      if (length >= 1) (parent.breaks ??= []).push([s.start, now]);
+      parent.break_seconds = "ratio" in s ? parent.break_seconds + length : length;
+      parent.break_status = status;
+    }
+    if ("ratio" in s) {
+      const used = Math.max(0, now - (s.start ?? now));
+      this.data.credit = Math.max(0, this.data.credit - used * s.ratio);
+      this.data.timer = { phase: "idle" };
+      if (auto && status === "completed" && this.settings.auto_focus) this.queue("focus", now, {}, null, true);
+      return;
+    }
+    if (auto && this.settings.auto_focus) this.queue("focus", now, {}, null, true);
+    else this.data.timer = { phase: "idle" };
+  }
+
+  tick() {
+    const now = this.clock();
+    const s = this.state;
+    if (!["running", "countdown"].includes(s.phase)) return;
+    if (s.phase === "running" && s.kind === "focus" && s.config.earned_breaks) return;
+    if (now >= s.deadline) {
+      if (s.phase === "countdown") {
+        // Time away during a pre-start countdown does not count as focus.
+        this.activate(now);
+        this.save();
+        this.soundStart(null);
+        return;
+      }
+      let config = s.config;
+      const label = s.kind === "focus" ? "Focus" : "Break";
+      // No unattended chain of sessions after sleep or a closed tab.
+      this.finish(s.deadline, "completed", now - s.deadline < 5);
+      this.save();
+      // An automatic handoff plays only the next interval's start sound.
+      if (["countdown", "running"].includes(this.state.phase)) config = { ...config, silent: true };
+      this.notify(`${label} complete`, config);
+      this.soundStart(s.id);
+    } else if (s.phase === "running" && !s.warned && s.deadline - now <= s.config.warning) {
+      s.warned = true;
+      this.save();
+      const label = s.kind === "focus" ? "Focus" : "Break";
+      this.notify(`${label} ends in ${Math.max(1, Math.round(s.deadline - now))} seconds`, s.config);
+    }
+  }
+
+  command(action, details) {
+    this.tick();
+    const now = this.clock();
+    const s = this.state;
+    const { phase, kind } = s;
+    const cfg = phase === "ready" ? this.settings : (s.config ?? this.settings);
+    if (action === "TAKE SHORT BREAK" || action === "TAKE LONG BREAK") {
+      const target = action === "TAKE SHORT BREAK" ? "short" : "long";
+      if (!this.settings.earned_breaks || this.earnedSeconds(target, now) < 1) return false;
+      if (kind === "focus" && ["running", "paused"].includes(phase) && cfg.earned_breaks)
+        this.finish(now, "completed", true, target);
+      else if (phase === "idle") this.queue(target, now, {}, this.data.sessions.at(-1)?.id ?? null, true);
+      else return false;
+    } else if (action === "START FOCUS" && phase === "idle") {
+      this.queue("focus", now, details, null, true);
+    } else if (action === "START BREAK" && phase === "ready" && kind !== "focus") {
+      this.queue(kind, now, {}, s.parent, true);
+    } else if (action === "PAUSE" && phase === "running" && kind === "focus") {
+      s.accrued += Math.max(0, now - s.resumed);
+      Object.assign(s, { phase: "paused", left: Math.max(0, s.deadline - now) });
+      s.pauses.push([now, null]);
+    } else if (action === "RESUME" && phase === "paused") {
+      s.pauses.at(-1)[1] = now;
+      Object.assign(s, { phase: "running", resumed: now, deadline: now + s.left });
+    } else if (action === "END FOCUS" && kind === "focus" && ["running", "paused"].includes(phase)) {
+      this.finish(now, "ended");
+    } else if (action === "CANCEL COUNTDOWN" && phase === "countdown") {
+      if (kind === "focus" || "ratio" in s) this.data.timer = { phase: "idle" };
+      else { s.phase = "ready"; delete s.deadline; }
+    } else if (action === "SKIP BREAK" && ["short", "long"].includes(kind) && !cfg.mandatory && cfg.skip) {
+      this.finish(now, "skipped");
+    } else if (action === "END BREAK" && phase === "running" && "ratio" in s) {
+      this.finish(now, "ended");
+    } else if (action === "SHORTEN BREAK" && phase === "running" && kind !== "focus" && !cfg.mandatory && cfg.shorten) {
+      s.deadline = Math.max(now, s.deadline - 60);
+    } else if (action === "+5 MIN FOCUS" && ["running", "paused"].includes(phase) && kind === "focus" && cfg.extend_focus) {
+      s[phase === "paused" ? "left" : "deadline"] += 300;
+      s.extensions = (s.extensions ?? 0) + 300;
+      s.warned = false;
+    } else if (action === "+1 MIN BREAK" && phase === "running" && kind !== "focus" && cfg.extend) {
+      s.deadline += 60;
+      s.extensions = (s.extensions ?? 0) + 60;
+      s.warned = false;
+    } else {
+      return false;
+    }
+    this.save();
+    const ended = ["END FOCUS", "END BREAK"].includes(action) || (action === "SKIP BREAK" && phase === "running");
+    if (ended && ["idle", "ready"].includes(this.state.phase)) this.sound("end", cfg);
+    this.soundStart(s.id);
+    this.tick();
+    return true;
+  }
+
+  actions() {
+    const s = this.state;
+    const { phase, kind } = s;
+    const cfg = phase === "ready" ? this.settings : (s.config ?? this.settings);
+    const breaks = ["short", "long"].filter((k) => this.settings.earned_breaks && this.earnedSeconds(k) >= 1)
+      .map((k) => `TAKE ${k.toUpperCase()} BREAK`);
+    if (phase === "idle") return ["START FOCUS", ...breaks];
+    if (phase === "countdown") return ["CANCEL COUNTDOWN"];
+    if (kind === "focus") {
+      const first = [phase === "paused" ? "RESUME" : "PAUSE", "END FOCUS"];
+      if (cfg.earned_breaks) return [...first, ...breaks];
+      return [...first, ...(cfg.extend_focus ? ["+5 MIN FOCUS"] : [])];
+    }
+    if ("ratio" in s) return ["END BREAK"];
+    const actions = phase === "ready" ? ["START BREAK"] : [];
+    if (!cfg.mandatory) {
+      if (cfg.skip) actions.push("SKIP BREAK");
+      if (phase === "running" && cfg.shorten) actions.push("SHORTEN BREAK");
+    }
+    if (phase === "running" && cfg.extend) actions.push("+1 MIN BREAK");
+    return actions;
+  }
+}

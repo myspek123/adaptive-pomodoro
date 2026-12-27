@@ -1,0 +1,9 @@
+# Adaptive Pomodoro
+
+A dark desktop workspace for teenagers with a large tabular countdown and direct access to Timer, History, Calendar, Insights, Data, and Settings. Midnight uses lime for focus, periwinkle for breaks and amber for pauses. Charcoal, Forest and Slate remain selectable. State is also written out. Timer actions always have visible labels.
+
+The timer is the largest element, with short study presets, today's goal and a selectable weekly challenge nearby. Segments mark the actual days or completed sprints that count. Calendar cells use intensity for time and category colors for blocks.
+
+The Windows title bar controls window size, minimizes to the taskbar and quits the app. **Keep window on top** lives in Settings.
+
+Settings uses a section list and aligned rows with standard desktop controls. Export, backup, restore and categories live on the separate Data screen.

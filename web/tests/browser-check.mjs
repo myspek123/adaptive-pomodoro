@@ -1,0 +1,139 @@
+﻿// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
+// Usage: node tests/browser-check.mjs <app url> <screenshot folder>
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const [url, shots] = process.argv.slice(2);
+const chromes = ["C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe"];
+const chromePath = chromes.find(existsSync);
+const profile = mkdtempSync(join(tmpdir(), "pomodoro-check-"));
+const chrome = spawn(chromePath, ["--headless=new", "--remote-debugging-port=9333", `--user-data-dir=${profile}`,
+  "--window-size=1366,900", "--autoplay-policy=no-user-gesture-required", "about:blank"], { stdio: "ignore" });
+// Close the whole Chrome process tree however the check ends.
+process.on("exit", () => spawnSync("taskkill", ["/PID", String(chrome.pid), "/T", "/F"]));
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let target;
+for (let i = 0; i < 50 && !target; i++) {
+  await sleep(200);
+  try { target = (await (await fetch("http://127.0.0.1:9333/json")).json()).find((t) => t.type === "page"); } catch {}
+}
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((r) => ws.addEventListener("open", r));
+let next = 0;
+const pending = new Map();
+const errors = [];
+ws.addEventListener("message", (event) => {
+  const msg = JSON.parse(event.data);
+  if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
+  if (msg.method === "Runtime.exceptionThrown") errors.push(msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text);
+  if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error") errors.push(msg.params.args.map((a) => a.value).join(" "));
+});
+const send = (method, params = {}) => new Promise((resolve, reject) => { const id = ++next; pending.set(id, resolve); ws.send(JSON.stringify({ id, method, params })); setTimeout(() => reject(new Error(`Timed out: ${method} ${params.expression ?? ""}`)), 10000); });
+const run = async (expression) => {
+  const res = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+  if (res.result.exceptionDetails) throw new Error(`${expression}\n${res.result.exceptionDetails.exception?.description}\nPage errors: ${errors.join(" | ")}`);
+  return res.result.result.value;
+};
+const shot = async (name) => {
+  const res = await send("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(shots, `${name}.png`), Buffer.from(res.result.data, "base64"));
+};
+const check = (ok, message) => { if (!ok) { console.log(`FAIL ${message}`); process.exitCode = 1; } else console.log(`ok   ${message}`); };
+
+await send("Runtime.enable");
+await send("Page.enable");
+await send("Page.navigate", { url });
+await sleep(1200);
+
+// Sample data from the "previous version": a desktop-format backup with old ratio settings.
+await run(`(() => {
+  const at = (d, h, m) => { const x = new Date(); x.setDate(x.getDate() + d); x.setHours(h, m, 0, 0); return x.getTime() / 1000; };
+  const s = (task, cat, a, b, pauses = [], breaks = []) => ({ id: task + a, start: a, end: b, actual: b - a - pauses.reduce((t, [p, q]) => t + q - p, 0),
+    planned: 1500, break_seconds: breaks.reduce((t, [p, q]) => t + q - p, 0), break_status: "ended", pauses, breaks, status: "ended",
+    task, category: cat, notes: "", quality: 4, plan: "", extensions: 0 });
+  localStorage.setItem("adaptive-pomodoro", JSON.stringify({ version: 1, settings: { short_ratio: 5, long_ratio: 3, daily: 30 },
+    sessions: [
+      s("Math homework", "0", at(0, 8, 10), at(0, 9, 5), [[at(0, 8, 40), at(0, 8, 47)]], [[at(0, 9, 5), at(0, 9, 16)]]),
+      s("Biology exam", "1", at(0, 10, 30), at(0, 11, 45), [], [[at(0, 11, 45), at(0, 12, 0)]]),
+      s("Essay", "3", at(-1, 20, 15), at(-1, 21, 40)),
+      s("Reading", "2", at(-2, 16, 0), at(-2, 16, 50)),
+    ],
+    plans: [{ id: "p1", when: new Date(at(1, 17, 0) * 1000).toISOString().slice(0, 10) + " 17:00", task: "History notes", category: "4", duration: 1800, repeat: "Weekdays" }],
+    rests: [] }));
+  location.reload();
+})()`);
+await sleep(2500);
+
+check(await run(`document.querySelector("#nav").textContent.includes("Settings")`), "navigation shows every screen");
+check(await run(`pomodoro.timer.settings.short_work === 25 && pomodoro.timer.settings.long_earn === 10`), "old ratio settings became minute pairs");
+check(await run(`document.querySelector(".streak-number").textContent.trim()`) === "3 days", "streak counts the three sample days");
+await shot("1-timer");
+
+// Timer: start, pause, resume, end with automatic break.
+await run(`pomodoro.timer.settings.auto_break = true; document.querySelector("#task").value = "Chemistry"; document.querySelector("#task").dispatchEvent(new Event("input"))`);
+await run(`document.querySelector('[data-action="START FOCUS"]').click()`);
+await sleep(2500);
+check(await run(`document.querySelector("#state-label").textContent`) === "Focus", "START FOCUS runs the stopwatch");
+check(await run(`document.querySelector("#digits").textContent`) !== "00:00", "the stopwatch counts up");
+await run(`document.querySelector('[data-action="PAUSE"]').click()`);
+check(await run(`document.querySelector("#state-label").textContent`) === "Focus paused", "PAUSE pauses");
+await run(`document.querySelector('[data-action="RESUME"]').click()`);
+await run(`pomodoro.timer.data.timer.accrued += 600; pomodoro.timer.save()`);
+await run(`document.querySelector('[data-action="END FOCUS"]').click()`);
+await sleep(400);
+check(await run(`document.querySelector("#state-label").textContent`) === "Short break", "END FOCUS starts the earned short break");
+await shot("2-break");
+await run(`document.querySelector('[data-action="END BREAK"]').click()`);
+check(await run(`pomodoro.timer.state.phase`) === "idle", "END BREAK returns to idle");
+check(await run(`pomodoro.timer.data.sessions.at(-1).task`) === "Chemistry", "the session keeps its task name");
+
+// Every screen renders without errors.
+for (const page of ["History", "Calendar", "Insights", "Data", "Settings"]) {
+  await run(`document.querySelector('[data-page="${page}"]').click()`);
+  await sleep(250);
+  check(await run(`document.querySelector("#main").children.length > 0`), `${page} renders`);
+  await shot(`3-${page.toLowerCase()}`);
+}
+
+// Calendar day and week.
+await run(`document.querySelector('[data-page="Calendar"]').click()`);
+await run(`document.querySelector('[data-span="Day"]').click()`);
+await sleep(300);
+check(await run(`document.querySelectorAll(".timeline .block").length`) >= 2, "Day view shows the focus blocks");
+check(await run(`document.querySelectorAll(".timeline .break-block").length`) >= 2, "Day view shows the breaks");
+check(await run(`document.querySelector(".timeline").getBoundingClientRect().bottom <= innerHeight`), "Day view fits on one screen");
+await shot("4-day");
+await run(`document.querySelector('[data-span="Week"]').click()`);
+await sleep(300);
+check(await run(`document.querySelectorAll(".timeline .day-head").length`) === 7, "Week view shows 7 days");
+await shot("5-week");
+await run(`document.querySelector(".timeline .block").click()`);
+check(await run(`document.querySelector("dialog").open`), "clicking a block opens the session editor");
+await run(`document.querySelector("#f-task").value = "Math homework 2"; document.querySelector('dialog button[value="save"]').click()`);
+check(await run(`pomodoro.timer.data.sessions.some((r) => r.task === "Math homework 2")`), "editing a session saves it");
+
+// Settings: theme applies at once, sound settings save.
+await run(`document.querySelector('[data-page="Settings"]').click()`);
+await run(`document.querySelector('[data-section="Appearance"]').click()`);
+await run(`{ const t = document.querySelector('[name="theme"]'); t.value = "Forest"; t.dispatchEvent(new Event("change")); }`);
+check(await run(`getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()`) === "#171e1a", "theme changes immediately");
+await run(`document.querySelector('[name="beeps"]').value = "2"; document.querySelector("#settings-form").requestSubmit()`);
+check(await run(`pomodoro.timer.settings.beeps`) === 2, "settings save");
+await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="Appearance"]').click(); { const m = document.querySelector('[name="theme"]'); m.value = "Midnight"; m.dispatchEvent(new Event("change")); }`);
+
+// Phone width.
+await send("Emulation.setDeviceMetricsOverride", { width: 412, height: 915, deviceScaleFactor: 1, mobile: true });
+for (const page of ["Timer", "Calendar"]) {
+  await run(`document.querySelector('[data-page="${page}"]').click()`);
+  await sleep(300);
+  check(await run(`document.documentElement.scrollWidth <= innerWidth + 1`), `${page} has no sideways scroll on a phone`);
+  await shot(`6-phone-${page.toLowerCase()}`);
+}
+
+check(errors.length === 0, `no browser errors${errors.length ? ": " + errors.join(" | ") : ""}`);
+ws.close();
+chrome.kill();

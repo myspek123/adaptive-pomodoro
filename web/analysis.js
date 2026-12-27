@@ -1,0 +1,176 @@
+// Calendar and descriptive statistics. Days are local "YYYY-MM-DD" strings.
+
+export const DAY_START = 7;
+
+const pad = (n) => String(n).padStart(2, "0");
+
+export function isoDate(date) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+export function parseDay(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+export function addDays(iso, days) {
+  const date = parseDay(iso);
+  date.setDate(date.getDate() + days);
+  return isoDate(date);
+}
+
+export function today() {
+  return isoDate(new Date());
+}
+
+export function localDay(timestamp) {
+  return isoDate(new Date(timestamp * 1000));
+}
+
+export function weekStart(iso) {
+  const date = parseDay(iso);
+  return addDays(iso, -((date.getDay() + 6) % 7));
+}
+
+export function daysBetween(first, last) {
+  return Math.round((parseDay(last) - parseDay(first)) / 86400000);
+}
+
+export function dailyTotals(sessions) {
+  const result = {};
+  for (const row of sessions) {
+    // Pause intervals split active time across local midnight.
+    let cursor = row.start;
+    const pieces = [];
+    for (const [start, end] of row.pauses) {
+      pieces.push([cursor, start]);
+      cursor = end ?? row.end;
+    }
+    pieces.push([cursor, row.end]);
+    const measured = pieces.reduce((sum, [a, b]) => sum + Math.max(0, b - a), 0);
+    if (!measured) {
+      const day = localDay(row.start);
+      result[day] = (result[day] ?? 0) + row.actual;
+      continue;
+    }
+    for (let [start, end] of pieces) {
+      while (start < end) {
+        const day = localDay(start);
+        const midnight = parseDay(addDays(day, 1)).getTime() / 1000;
+        const segmentEnd = Math.min(midnight, end);
+        result[day] = (result[day] ?? 0) + (segmentEnd - start) * row.actual / measured;
+        start = segmentEnd;
+      }
+    }
+  }
+  return result;
+}
+
+export function dayWindow(iso, startHour = DAY_START) {
+  // A calendar day runs from 07:00 to 07:00 the next morning.
+  const begin = parseDay(iso);
+  begin.setHours(startHour);
+  const finish = parseDay(addDays(iso, 1));
+  finish.setHours(startHour);
+  return [begin.getTime() / 1000, finish.getTime() / 1000];
+}
+
+export function dayBlocks(sessions, iso) {
+  // Focus, pause and break intervals inside one day window, clipped to its edges.
+  const [begin, finish] = dayWindow(iso);
+  const blocks = [];
+  for (const row of sessions) {
+    let cursor = row.start;
+    const pieces = [];
+    for (let [start, end] of row.pauses) {
+      end ??= row.end;
+      pieces.push(["focus", cursor, start], ["pause", start, end]);
+      cursor = end;
+    }
+    pieces.push(["focus", cursor, row.end]);
+    for (const [start, end] of row.breaks ?? []) pieces.push(["break", start, end]);
+    for (let [kind, start, end] of pieces) {
+      start = Math.max(start, begin);
+      end = Math.min(end, finish);
+      if (end > start) blocks.push({ kind, start, end, row });
+    }
+  }
+  return blocks.sort((a, b) => a.start - b.start);
+}
+
+export function occurrences(data, first, last) {
+  const done = new Set(data.sessions.filter((r) => r.plan && r.status === "completed").map((r) => r.plan));
+  const result = [];
+  for (const plan of data.plans) {
+    const [day0, time = "09:00"] = plan.when.split(" ");
+    const [hh, mm] = time.split(":").map(Number);
+    const span = daysBetween(first, last);
+    for (let offset = 0; offset <= span; offset++) {
+      const day = addDays(first, offset);
+      const delta = daysBetween(day0, day);
+      if (delta < 0) continue;
+      const weekday = (parseDay(day).getDay() + 6) % 7;
+      if (delta !== 0 && !(plan.repeat === "Daily" || (plan.repeat === "Weekdays" && weekday < 5)
+          || (plan.repeat === "Weekly" && delta % 7 === 0))) continue;
+      const start = parseDay(day);
+      start.setHours(hh, mm);
+      const key = `${plan.id}/${day}`;
+      result.push({ ...plan, key, start: start.getTime() / 1000, done: done.has(key) });
+    }
+  }
+  return result;
+}
+
+export function streaks(totals, rests, goal, todayIso) {
+  const rested = new Set(rests);
+  const tracked = Object.keys(totals).sort();
+  if (!tracked.length) return [0, 0];
+  let current = 0;
+  let longest = 0;
+  for (let day = tracked[0]; day <= todayIso; day = addDays(day, 1)) {
+    if (rested.has(day)) continue;
+    if ((totals[day] ?? 0) >= goal) {
+      current += 1;
+      longest = Math.max(longest, current);
+    } else if (day < todayIso) {
+      current = 0;
+    }
+  }
+  return [current, longest];
+}
+
+export function ranked(rows, key, minimum = 3) {
+  const groups = new Map();
+  for (const row of rows) {
+    if (row.quality === null || row.quality === undefined) continue;
+    const label = key(row);
+    groups.set(label, [...(groups.get(label) ?? []), row.quality]);
+  }
+  return [...groups].filter(([, values]) => values.length >= minimum)
+    .map(([label, values]) => [label, values.reduce((a, b) => a + b, 0) / values.length, values.length])
+    .sort((a, b) => b[1] - a[1] || b[2] - a[2] || String(a[0]).localeCompare(String(b[0])));
+}
+
+export function focusText(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  if (seconds > 0 && seconds < 60) return `${Math.floor(seconds)} sec`;
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
+}
+
+export function clock(seconds) {
+  seconds = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(seconds / 60);
+  return `${pad(minutes)}:${pad(seconds % 60)}`;
+}
+
+export function hhmm(timestamp) {
+  const d = new Date(timestamp * 1000);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function fullDate(iso) {
+  // Visible full dates are DD.MM.YYYY.
+  const [y, m, d] = iso.split("-");
+  return `${d}.${m}.${y}`;
+}

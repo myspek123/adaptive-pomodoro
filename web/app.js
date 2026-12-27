@@ -1,0 +1,959 @@
+﻿import {
+  addDays, clock, dailyTotals, dayBlocks, dayWindow, focusText, fullDate, hhmm, isoDate, localDay,
+  occurrences, parseDay, ranked, streaks, today, weekStart,
+} from "./analysis.js";
+import { ALERT_TONES, alertPreferences, BEEP_SPEEDS, COLORS, normalize, Timer, uid } from "./model.js";
+import { playAlert, unlockAudio } from "./sound.js";
+
+const KEY = "adaptive-pomodoro";
+const THEMES = {
+  Midnight: ["#19192b", "#24243c", "#383956", "#f7f4ff", "#c5c2dd"],
+  Charcoal: ["#191816", "#24221f", "#34302b", "#f3ede4", "#bab0a4"],
+  Forest: ["#171e1a", "#222c25", "#354438", "#edf1e9", "#b4c3b4"],
+  Slate: ["#1a1e23", "#242b33", "#364453", "#edf1f7", "#b3bfce"],
+};
+const PAUSED = "#e4c078";
+const PAGES = ["Timer", "History", "Calendar", "Insights", "Data", "Settings"];
+const PRIMARY = ["START FOCUS", "PAUSE", "RESUME", "START BREAK"];
+
+const store = {
+  load: () => JSON.parse(localStorage.getItem(KEY) || "{}"),
+  save: (data) => localStorage.setItem(KEY, JSON.stringify(data)),
+};
+const ui = {
+  page: sessionStorage.getItem("page") || "Timer", span: "Month", day: today(), section: "Timer",
+  task: "", category: "",
+};
+const main = document.getElementById("main");
+const dialog = document.getElementById("dialog");
+const timer = new Timer(store, { notify, sound });
+
+const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const pad = (n) => String(n).padStart(2, "0");
+const data = () => timer.data;
+const settings = () => timer.settings;
+
+function setNotice(text) {
+  document.getElementById("notice").textContent = text;
+}
+
+function notify(message, config) {
+  setNotice(message);
+  if (config.notifications && "Notification" in window && Notification.permission === "granted" && document.hidden) {
+    new Notification("Adaptive Pomodoro", { body: message, silent: true });
+  }
+  sound("end", config);
+}
+
+function sound(event, config) {
+  if (!config.silent && config.volume) {
+    playAlert(alertPreferences(config)[`${event}_sound`], config.volume, config.beeps ?? 3, config.beep_speed ?? "Quick");
+  }
+}
+
+function categoryRow(id) {
+  return data().categories.find((c) => c.id === id) ?? { id: "", name: "Uncategorized", color: THEMES[settings().theme][4] };
+}
+
+function applyTheme() {
+  const [bg, panel, line, ink, muted] = THEMES[settings().theme] ?? THEMES.Midnight;
+  const root = document.documentElement.style;
+  Object.entries({ bg, panel, line, ink, muted }).forEach(([k, v]) => root.setProperty(`--${k}`, v));
+  root.setProperty("--focus", settings().theme === "Midnight" ? "#c5ee89" : "#e3ae93");
+  root.setProperty("--break", settings().theme === "Midnight" ? "#acaeff" : "#b2c7a0");
+  document.querySelector('meta[name="theme-color"]').content = bg;
+}
+
+function shade(color, amount = 0.65) {
+  const bg = THEMES[settings().theme][0];
+  const part = (hex, n) => parseInt(hex.slice(n, n + 2), 16);
+  return "#" + [1, 3, 5].map((n) => pad(Math.round(part(color, n) + (part(bg, n) - part(color, n)) * amount).toString(16))).join("");
+}
+
+// ---------- navigation ----------
+
+function navigate(page) {
+  ui.page = page;
+  sessionStorage.setItem("page", page);
+  render();
+}
+
+function render() {
+  applyTheme();
+  document.getElementById("nav").innerHTML = PAGES.map((p) =>
+    `<button class="btn ${p === ui.page ? "on" : ""}" data-page="${p}">${p}</button>`).join("");
+  main.innerHTML = "";
+  ({ Timer: timerView, History: historyView, Calendar: calendarView, Insights: insightsView,
+    Data: dataView, Settings: settingsView })[ui.page]();
+}
+
+document.getElementById("nav").addEventListener("click", (e) => {
+  const page = e.target.closest("[data-page]")?.dataset.page;
+  if (page) navigate(page);
+});
+
+// ---------- timer ----------
+
+function command(action, details) {
+  unlockAudio();
+  if (action === "START FOCUS" && "Notification" in window && Notification.permission === "default") {
+    Notification.requestPermission();
+  }
+  const base = { task: ui.task.trim(), category: ui.category };
+  if (!timer.command(action, details ?? base)) setNotice("That action is unavailable right now.");
+  keepAwake();
+  if (ui.page === "Timer") timerView();
+}
+
+function timerView() {
+  const categories = data().categories;
+  if (!categories.some((c) => c.id === ui.category)) ui.category = "";
+  const upcoming = occurrences(data(), today(), addDays(today(), 7))
+    .filter((p) => p.start >= Date.now() / 1000 && !p.done).sort((a, b) => a.start - b.start)[0];
+  main.innerHTML = `
+    <div class="timer-layout">
+      <section class="timer-card" id="timer-card">
+        <div class="state-label" id="state-label"></div>
+        <div class="digits" id="digits">00:00</div>
+        <div class="progress" id="progress"><div></div></div>
+        <div class="earned" id="earned"></div>
+        <div class="actions" id="actions"></div>
+        <div class="muted" id="session-label"></div>
+      </section>
+      <aside class="side">
+        <h2>Set up your sprint</h2>
+        <label for="task">What are you working on?</label>
+        <input class="field" id="task" value="${esc(ui.task)}" maxlength="80">
+        <label for="category">Category</label>
+        <select class="field" id="category">
+          <option value="">Uncategorized</option>
+          ${categories.map((c) => `<option value="${esc(c.id)}" ${c.id === ui.category ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
+        </select>
+        ${streakHtml()}
+        ${upcoming ? `<h2>Next planned block</h2><div>${esc(upcoming.task || "Focus block")}</div>
+          <div class="muted">${fullDate(localDay(upcoming.start))} ${hhmm(upcoming.start)}</div>` : ""}
+        <div class="hint">Ctrl+Space starts, pauses or resumes</div>
+      </aside>
+    </div>`;
+  main.querySelector("#task").addEventListener("input", (e) => { ui.task = e.target.value; });
+  main.querySelector("#category").addEventListener("change", (e) => { ui.category = e.target.value; });
+  main.querySelector("#actions").addEventListener("click", (e) => {
+    const action = e.target.closest("[data-action]")?.dataset.action;
+    if (action) command(action);
+  });
+  ui.signature = null;
+  paintTimer();
+}
+
+function streakHtml() {
+  const totals = dailyTotals(data().sessions);
+  const day = today();
+  const goal = settings().daily * 60;
+  const [current, longest] = streaks(totals, data().rests, goal, day);
+  const done = totals[day] ?? 0;
+  const plural = (n) => `${n} day${n === 1 ? "" : "s"}`;
+  let status = `${focusText(goal - done)} left today to keep the streak.`;
+  if (data().rests.includes(day)) status = "Rest day. The streak is kept.";
+  else if (done >= goal) status = "Today counts.";
+  return `<h2>Streak</h2>
+    <div class="streak-number" style="color:${current ? "var(--focus)" : "var(--ink)"}">${plural(current)}</div>
+    <div>Today ${focusText(done)} of ${focusText(goal)}</div>
+    <div class="bar"><div style="width:${Math.min(100, 100 * done / goal)}%"></div></div>
+    <div class="${done >= goal ? "" : "muted"}">${status}</div>
+    <div class="muted" style="margin-top:4px">Longest ${plural(longest)}</div>`;
+}
+
+function paintTimer() {
+  const card = document.getElementById("timer-card");
+  if (!card) return;
+  const s = timer.state;
+  const kind = s.kind ?? "focus";
+  const name = { focus: "Focus", short: "Short break", long: "Long break" }[kind];
+  const label = { idle: "Ready to focus", ready: `${name} ready`, countdown: `${name} starts in`,
+    running: name, paused: "Focus paused" }[s.phase];
+  const stopwatch = kind === "focus" && (s.config ?? settings()).earned_breaks;
+  const seconds = stopwatch && s.phase !== "countdown" ? timer.elapsed() : Math.ceil(timer.remaining());
+  document.getElementById("digits").textContent = clock(seconds);
+  const color = s.phase === "paused" ? PAUSED : kind === "focus" ? "var(--focus)" : "var(--break)";
+  card.style.setProperty("--state", color);
+  const planned = (s.planned ?? settings().focus) + (s.extensions ?? 0);
+  const progress = document.getElementById("progress");
+  progress.style.visibility = stopwatch || ["idle", "ready", "countdown"].includes(s.phase) ? "hidden" : "visible";
+  progress.firstElementChild.style.width = `${100 * Math.max(0, planned - seconds) / planned}%`;
+  const earned = document.getElementById("earned");
+  const short = timer.earnedSeconds("short");
+  if (settings().earned_breaks && short >= 1) {
+    earned.textContent = `Break available   Short ${clock(timer.earnedSeconds("short"))}   Long ${clock(timer.earnedSeconds("long"))}`;
+  } else earned.textContent = "";
+  const actions = timer.actions();
+  const signature = JSON.stringify([label, actions, s.id]);
+  if (signature === ui.signature) return;
+  ui.signature = signature;
+  document.getElementById("state-label").textContent = label;
+  document.getElementById("actions").innerHTML = actions.map((a) =>
+    `<button class="btn action" data-action="${a}">${a}</button>`).join("");
+  const details = s.details ?? {};
+  document.getElementById("session-label").textContent = kind === "focus" && details.task ? details.task : "";
+}
+
+// ---------- screen wake lock ----------
+
+let wakeLock = null;
+async function keepAwake() {
+  const wanted = settings().keep_awake && timer.state.phase !== "idle" && "wakeLock" in navigator;
+  try {
+    if (wanted && !wakeLock && document.visibilityState === "visible") {
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => { wakeLock = null; });
+    } else if (!wanted && wakeLock) {
+      await wakeLock.release();
+      wakeLock = null;
+    }
+  } catch (error) {
+    setNotice(`The screen could not be kept on: ${error.message}`);
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  pulse();
+  keepAwake();
+});
+
+// ---------- history ----------
+
+function historyView() {
+  const rows = [...data().sessions].sort((a, b) => b.start - a.start);
+  main.innerHTML = `<h1>Session history</h1>${rows.length ? "" : '<p class="muted">Your focus sessions will appear here.</p>'}
+    <div id="list">${rows.map(sessionCard).join("")}</div>`;
+  main.querySelector("#list").addEventListener("click", (e) => {
+    const id = e.target.closest("[data-edit]")?.dataset.edit;
+    if (id) editSession(data().sessions.find((r) => r.id === id));
+  });
+}
+
+function sessionCard(row) {
+  const cat = categoryRow(row.category);
+  const day = localDay(row.start);
+  const end = localDay(row.end) === day ? hhmm(row.end) : `${fullDate(localDay(row.end))} ${hhmm(row.end)}`;
+  return `<div class="card">
+    <div class="grow">
+      <div class="title">${esc(row.task || "Untitled focus")}</div>
+      <div><span class="swatch" style="background:${esc(cat.color)}"></span>${fullDate(day)} · ${esc(cat.name)} · ${row.status[0].toUpperCase() + row.status.slice(1)}</div>
+      <div class="muted">${hhmm(row.start)} to ${end} · ${focusText(row.actual)} focused · ${row.pauses.length} pauses · ${focusText(row.break_seconds)} break</div>
+    </div>
+    <button class="btn icon" data-edit="${esc(row.id)}" title="Edit session" aria-label="Edit session">✏️</button>
+  </div>`;
+}
+
+// ---------- dialogs ----------
+
+function categoryOptions(selected) {
+  return `<option value="">Uncategorized</option>` + data().categories.map((c) =>
+    `<option value="${esc(c.id)}" ${c.id === selected ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+}
+
+function formDialog(title, fields, onSave, onDelete) {
+  dialog.innerHTML = `<form method="dialog">
+    <div class="row"><h2>${esc(title)}</h2><span class="spacer"></span>
+      <button class="btn icon" value="cancel" title="Close" aria-label="Close">✕</button></div>
+    <div class="errors" id="errors"></div>
+    <div class="grid">${fields.map(([key, label, value, options]) => `
+      <label for="f-${key}">${esc(label)}</label>
+      ${options ? `<select class="field" id="f-${key}" name="${key}">${options}</select>`
+        : key === "notes" ? `<textarea class="field" id="f-${key}" name="${key}" rows="3">${esc(value)}</textarea>`
+        : `<input class="field" id="f-${key}" name="${key}" value="${esc(value)}">`}`).join("")}
+    </div>
+    <div class="row">
+      ${onDelete ? '<button class="btn icon" value="delete" title="Delete" aria-label="Delete">🗑️</button>' : ""}
+      <span class="spacer"></span>
+      <button class="btn primary" value="save">Save</button>
+    </div></form>`;
+  const form = dialog.querySelector("form");
+  form.addEventListener("submit", (event) => {
+    const choice = event.submitter?.value;
+    if (choice === "delete") {
+      event.preventDefault();
+      if (confirm(`Delete this ${title.toLowerCase().replace(/^edit /, "")}? This cannot be undone.`)) {
+        onDelete();
+        timer.save();
+        dialog.close();
+        render();
+      }
+      return;
+    }
+    if (choice !== "save") return;
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(form));
+    const problems = onSave(values);
+    if (problems?.length) {
+      dialog.querySelector("#errors").innerHTML = problems.map(esc).join("<br>");
+      return;
+    }
+    timer.save();
+    dialog.close();
+    render();
+  });
+  dialog.showModal();
+}
+
+function dateTimeText(timestamp) {
+  return `${fullDate(localDay(timestamp))} ${hhmm(timestamp)}`;
+}
+
+function parseDateTime(text) {
+  const match = /^(\d{2})\.(\d{2})\.(\d{4})\s+(\d{1,2}):(\d{2})$/.exec(text.trim());
+  if (!match) return null;
+  const [, d, m, y, hh, mm] = match.map(Number);
+  const date = new Date(y, m - 1, d, hh, mm);
+  return date.getDate() === d && date.getMonth() === m - 1 && hh < 24 && mm < 60 ? date.getTime() / 1000 : null;
+}
+
+function editSession(row) {
+  const minutes = (s) => String(Math.round(s / 60 * 10) / 10);
+  formDialog("Edit session", [
+    ["task", "Task", row.task],
+    ["category", "Category", "", categoryOptions(row.category)],
+    ["start", "Started (DD.MM.YYYY HH:MM)", dateTimeText(row.start)],
+    ["end", "Ended (DD.MM.YYYY HH:MM)", dateTimeText(row.end)],
+    ["actual", "Focused minutes", minutes(row.actual)],
+    ["break_seconds", "Break minutes", minutes(row.break_seconds)],
+    ["status", "Status", "", ["completed", "ended"].map((s) => `<option ${s === row.status ? "selected" : ""}>${s}</option>`).join("")],
+    ["quality", "Focus quality", "", ["Unrated", "1", "2", "3", "4", "5"].map((q) =>
+      `<option ${String(row.quality ?? "Unrated") === q ? "selected" : ""}>${q}</option>`).join("")],
+    ["notes", "Notes", row.notes],
+  ], (v) => {
+    const problems = [];
+    const start = v.start === dateTimeText(row.start) ? row.start : parseDateTime(v.start);
+    const end = v.end === dateTimeText(row.end) ? row.end : parseDateTime(v.end);
+    if (start === null) problems.push("Started: enter DD.MM.YYYY HH:MM.");
+    if (end === null) problems.push("Ended: enter DD.MM.YYYY HH:MM.");
+    const actual = Number(v.actual) * 60;
+    const breakSeconds = Number(v.break_seconds) * 60;
+    if (!(actual >= 0)) problems.push("Focused minutes: enter a number, 0 or more.");
+    if (!(breakSeconds >= 0)) problems.push("Break minutes: enter a number, 0 or more.");
+    if (start !== null && end !== null && (end < start || actual > end - start + 60)) {
+      problems.push("The end must be after the start and leave room for the focused minutes.");
+    }
+    if (problems.length) return problems;
+    const shift = start - row.start;
+    Object.assign(row, {
+      task: v.task.trim(), category: v.category, start, end, status: v.status, notes: v.notes,
+      actual: v.actual === minutes(row.actual) ? row.actual : actual,
+      break_seconds: v.break_seconds === minutes(row.break_seconds) ? row.break_seconds : breakSeconds,
+      quality: v.quality === "Unrated" ? null : Number(v.quality),
+      pauses: row.pauses.map(([a, b]) => [a + shift, b === null ? b : b + shift]),
+      breaks: (row.breaks ?? []).map(([a, b]) => [a + shift, b + shift]),
+    });
+    return [];
+  }, () => { data().sessions.splice(data().sessions.indexOf(row), 1); });
+}
+
+function editPlan(plan, when) {
+  const existing = Boolean(plan);
+  plan ??= { when: when ?? `${ui.day} 09:00`, task: "", category: "", duration: settings().focus, repeat: "Once" };
+  const [day, time] = plan.when.split(" ");
+  formDialog(existing ? "Edit focus block" : "Schedule focus block", [
+    ["task", "Task", plan.task],
+    ["category", "Category", "", categoryOptions(plan.category)],
+    ["day", "Date (DD.MM.YYYY)", fullDate(day)],
+    ["time", "Time (HH:MM)", time],
+    ["duration", "Minutes", String(Math.round(plan.duration / 60))],
+    ["repeat", "Repeat", "", ["Once", "Daily", "Weekdays", "Weekly"].map((r) =>
+      `<option ${r === plan.repeat ? "selected" : ""}>${r}</option>`).join("")],
+  ], (v) => {
+    const problems = [];
+    const stamp = parseDateTime(`${v.day} ${v.time}`);
+    if (stamp === null) problems.push("Date and time: enter DD.MM.YYYY and HH:MM.");
+    const minutes = Number(v.duration);
+    if (!(minutes >= 1 && minutes <= 1440)) problems.push("Minutes: enter 1 to 1440.");
+    if (problems.length) return problems;
+    Object.assign(plan, { task: v.task.trim(), category: v.category, duration: Math.round(minutes * 60),
+      repeat: v.repeat, when: `${localDay(stamp)} ${hhmm(stamp)}` });
+    if (!existing) data().plans.push({ id: uid(), ...plan });
+    return [];
+  }, existing ? () => { data().plans.splice(data().plans.indexOf(plan), 1); } : null);
+}
+
+// ---------- calendar ----------
+
+function calendarView() {
+  const current = { Day: "Today", Week: "This week", Month: "This month" }[ui.span];
+  const rest = data().rests.includes(ui.day);
+  main.innerHTML = `<h1>Focus calendar</h1>
+    <div class="row" id="cal-controls">
+      ${["Day", "Week", "Month"].map((s) => `<button class="btn ${s === ui.span ? "on" : ""}" data-span="${s}">${s}</button>`).join("")}
+      <button class="btn" data-move="-1">Previous</button>
+      <button class="btn" data-move="0">${current}</button>
+      <button class="btn" data-move="1">Next</button>
+      <span class="spacer"></span>
+      ${ui.span === "Day" ? `<button class="btn" data-rest>${rest ? "Remove rest day" : "Mark rest day"}</button>` : ""}
+      <button class="btn" data-plan title="Schedule a focus block">+ Schedule</button>
+    </div>
+    <div id="cal-body"></div>`;
+  main.querySelector("#cal-controls").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.span) { ui.span = b.dataset.span; render(); }
+    if (b.dataset.move !== undefined) moveDate(Number(b.dataset.move));
+    if ("rest" in b.dataset) toggleRest();
+    if ("plan" in b.dataset) editPlan();
+  });
+  if (ui.span === "Month") monthView();
+  else {
+    const first = ui.span === "Week" ? weekStart(ui.day) : ui.day;
+    timeline(Array.from({ length: ui.span === "Week" ? 7 : 1 }, (_, n) => addDays(first, n)));
+  }
+}
+
+function moveDate(direction) {
+  if (direction === 0) ui.day = today();
+  else if (ui.span === "Month") {
+    const d = parseDay(ui.day);
+    ui.day = isoDate(new Date(d.getFullYear(), d.getMonth() + direction, 1));
+  } else ui.day = addDays(ui.day, direction * (ui.span === "Week" ? 7 : 1));
+  render();
+}
+
+function toggleRest() {
+  const rests = data().rests;
+  if (rests.includes(ui.day)) rests.splice(rests.indexOf(ui.day), 1);
+  else rests.push(ui.day);
+  timer.save();
+  render();
+}
+
+function openDay(day) {
+  ui.day = day;
+  ui.span = "Day";
+  render();
+}
+
+function monthView() {
+  const d = parseDay(ui.day);
+  const first = isoDate(new Date(d.getFullYear(), d.getMonth(), 1));
+  const count = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  const last = addDays(first, count - 1);
+  const totals = dailyTotals(data().sessions);
+  const plans = occurrences(data(), first, last).sort((a, b) => a.start - b.start);
+  const panel = THEMES[settings().theme][1];
+  const offset = (parseDay(first).getDay() + 6) % 7;
+  const tiles = Array.from({ length: count }, (_, n) => {
+    const day = addDays(first, n);
+    const seconds = totals[day] ?? 0;
+    let intensity = Math.min(1, seconds / (settings().daily * 60));
+    intensity = seconds ? 0.25 + 0.75 * intensity : 0;
+    const rgb = [1, 3, 5].map((i) => parseInt(panel.slice(i, i + 2), 16));
+    const color = "#" + rgb.map((low, i) => pad(Math.round(low + ([103, 70, 53][i] - low) * intensity).toString(16))).join("");
+    const scheduled = plans.filter((p) => localDay(p.start) === day).length;
+    const rest = data().rests.includes(day) ? '<span class="muted" style="float:right;font-size:14px">Rest</span>' : "";
+    return `<div class="tile ${day === today() ? "today" : ""}" data-day="${day}" style="background:${color};${n === 0 ? `grid-column-start:${offset + 1}` : ""}">
+      <div class="n">${n + 1}${rest}</div>
+      <div class="m ${seconds ? "" : "muted"}">${seconds ? focusText(seconds) : "No focus"}</div>
+      ${scheduled ? `<div class="m muted">${scheduled} planned</div>` : ""}</div>`;
+  }).join("");
+  const activities = new Map();
+  for (const row of data().sessions) {
+    const seconds = Object.entries(dailyTotals([row])).filter(([day]) => day >= first && day <= last)
+      .reduce((sum, [, v]) => sum + v, 0);
+    if (!seconds) continue;
+    const keyName = JSON.stringify([row.task || "Untitled focus", row.category]);
+    activities.set(keyName, (activities.get(keyName) ?? 0) + seconds);
+  }
+  const monthName = parseDay(first).toLocaleString("en-GB", { month: "long", year: "numeric" });
+  document.getElementById("cal-body").innerHTML = `<h2>${monthName}</h2>
+    <div class="month">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => `<div class="head">${w}</div>`).join("")}${tiles}</div>
+    <h2>Planned blocks</h2>
+    ${plans.length ? plans.map(planCard).join("") : '<p class="muted">No focus blocks scheduled.</p>'}
+    <h2>Time by activity</h2>
+    ${activities.size ? [...activities].sort((a, b) => b[1] - a[1]).map(([k, seconds]) => {
+      const [task, category] = JSON.parse(k);
+      const cat = categoryRow(category);
+      return `<div class="card"><div class="grow"><span class="swatch" style="background:${esc(cat.color)}"></span>${esc(task)} · ${esc(cat.name)}</div><b>${focusText(seconds)}</b></div>`;
+    }).join("") : '<p class="muted">No focus time this month.</p>'}`;
+  document.getElementById("cal-body").addEventListener("click", (e) => {
+    const day = e.target.closest("[data-day]")?.dataset.day;
+    if (day) openDay(day);
+    const planId = e.target.closest("[data-plan-edit]")?.dataset.planEdit;
+    if (planId) editPlan(data().plans.find((p) => p.id === planId));
+    const start = e.target.closest("[data-plan-start]")?.dataset.planStart;
+    if (start) startPlan(plans.find((p) => p.key === start));
+  });
+}
+
+function planCard(plan) {
+  const cat = categoryRow(plan.category);
+  const missed = plan.start + plan.duration < Date.now() / 1000;
+  const rest = data().rests.includes(localDay(plan.start));
+  const status = plan.done ? "Completed" : rest ? "Rest day" : missed ? "Missed" : "Planned";
+  return `<div class="card"><div class="grow">
+    <div class="title">${esc(plan.task || "Focus block")}</div>
+    <div><span class="swatch" style="background:${esc(cat.color)}"></span>${fullDate(localDay(plan.start))} ${hhmm(plan.start)} · ${focusText(plan.duration)} · ${esc(cat.name)} · ${status}</div></div>
+    ${plan.done ? "" : `<button class="btn" data-plan-start="${esc(plan.key)}">START FOCUS</button>`}
+    <button class="btn icon" data-plan-edit="${esc(plan.id)}" title="${plan.repeat === "Once" ? "Edit" : "Edit series"}" aria-label="Edit">✏️</button></div>`;
+}
+
+function startPlan(plan) {
+  if (timer.state.phase !== "idle") {
+    setNotice("Finish the current timer before starting a planned block.");
+    return;
+  }
+  ui.task = plan.task;
+  ui.category = plan.category;
+  command("START FOCUS", { task: plan.task, category: plan.category, duration: plan.duration, plan: plan.key });
+  navigate("Timer");
+}
+
+function timeline(days) {
+  // Google Calendar style columns. Busy hours get room; empty hours fold into thin bands.
+  const windows = days.map((d) => dayWindow(d));
+  const blocks = days.map((d) => dayBlocks(data().sessions, d));
+  const plans = days.map((d, i) => occurrences(data(), d, d).filter((p) => p.start >= windows[i][0] && p.start < windows[i][1]));
+  const totals = { focus: 0, pause: 0, break: 0 };
+  blocks.flat().forEach((b) => { totals[b.kind] += b.end - b.start; });
+  const title = days.length === 1 ? `${parseDay(days[0]).toLocaleString("en-GB", { weekday: "short" })} ${fullDate(days[0])}`
+    : `${fullDate(days[0])} to ${fullDate(days.at(-1))}`;
+  const body = document.getElementById("cal-body");
+  body.innerHTML = `<div class="row" style="margin:12px 0 8px">
+      <h2 style="margin:0">${title}</h2><span class="spacer"></span>
+      <div class="legend">
+        <span><span class="box" style="background:var(--focus);border-color:var(--focus)"></span>Focus ${focusText(totals.focus)}</span>
+        <span><span class="box" style="background:${shade("#c5ee89")};border-color:var(--focus)"></span>Paused ${focusText(totals.pause)}</span>
+        <span><span class="box" style="border-color:var(--break)"></span>Break ${focusText(totals.break)}</span>
+      </div></div>
+    <div class="timeline" id="timeline"></div>`;
+  const box = document.getElementById("timeline");
+  const draw = () => drawTimeline(box, days, windows, blocks, plans);
+  draw();
+  window.onresize = () => { if (document.getElementById("timeline") === box) draw(); };
+}
+
+function drawTimeline(box, days, windows, blocks, plans) {
+  const height = Math.max(420, window.innerHeight - box.getBoundingClientRect().top - window.scrollY - 84);
+  box.style.height = `${height}px`;
+  const width = box.clientWidth;
+  const gutter = 104;
+  const header = days.length > 1 ? 30 : 0;
+  const busy = new Set();
+  days.forEach((_, i) => {
+    const begin = windows[i][0];
+    const spans = [...blocks[i].map((b) => [b.start, b.end]), ...plans[i].map((p) => [p.start, p.start + p.duration])];
+    for (const [start, end] of spans) {
+      for (let h = Math.floor((start - begin) / 3600); h <= Math.floor((end - begin - 1) / 3600); h++) if (h >= 0 && h < 24) busy.add(h);
+    }
+  });
+  if (!busy.size) for (let h = 0; h < 24; h++) busy.add(h);
+  const rows = [];
+  for (let h = 0; h < 24; h++) {
+    if (busy.has(h)) rows.push({ first: h, last: h + 1, active: true });
+    else if (rows.length && !rows.at(-1).active) rows.at(-1).last = h + 1;
+    else rows.push({ first: h, last: h + 1, active: false });
+  }
+  const band = 26;
+  const activeCount = rows.filter((r) => r.active).length;
+  const hourH = Math.min(150, Math.max(24, (height - header - band * (rows.length - activeCount)) / activeCount));
+  let y = header;
+  for (const row of rows) { row.top = y; y += row.active ? hourH : band; }
+  const yOf = (offset) => {
+    const hours = offset / 3600;
+    for (const row of rows) {
+      if (hours >= row.first && hours <= row.last) return row.top + (row.active ? hourH : band) * (hours - row.first) / (row.last - row.first);
+    }
+    return y;
+  };
+  box.style.height = `${y + 4}px`;
+  const column = (width - gutter - 6) / days.length;
+  const parts = [];
+  const hourLabel = (offset) => hhmm(windows[0][0] + offset * 3600);
+  for (const row of rows) {
+    if (row.active) {
+      parts.push(`<div class="hour-line" style="left:${gutter}px;right:6px;top:${row.top}px"></div>`,
+        `<div class="time" style="left:0;width:${gutter - 10}px;top:${row.top + 2}px">${hourLabel(row.first)}</div>`);
+    } else {
+      parts.push(`<div class="band" style="left:${gutter}px;right:6px;top:${row.top + 3}px;height:${band - 6}px"></div>`,
+        `<div class="time" style="left:0;width:${gutter - 10}px;top:${row.top + 3}px">${hourLabel(row.first)}–${hourLabel(row.last)}</div>`);
+    }
+  }
+  days.forEach((day, i) => {
+    const x0 = gutter + i * column;
+    parts.push(`<div class="col-line" style="left:${x0}px;top:${header}px;height:${y - header}px"></div>`);
+    if (header) {
+      const label = parseDay(day).toLocaleString("en-GB", { weekday: "short" }) + " " + day.slice(8);
+      parts.push(`<div class="day-head ${day === today() ? "today" : ""}" data-day="${day}" style="left:${x0}px;width:${column}px;top:4px">${label}</div>`);
+    }
+    const begin = windows[i][0];
+    const left = x0 + 3;
+    const w = column - 6;
+    for (const plan of plans[i]) {
+      const cat = categoryRow(plan.category);
+      const top = yOf(plan.start - begin);
+      const bottom = yOf(plan.start + plan.duration - begin);
+      parts.push(`<div class="plan-block" data-plan-edit="${esc(plan.id)}" title="Planned · ${esc(plan.task || "Focus block")} · ${hhmm(plan.start)}"
+        style="left:${left}px;width:${w}px;top:${top}px;height:${bottom - top}px;border-color:${esc(cat.color)};color:${esc(cat.color)}">Planned · ${esc(plan.task || "Focus block")}</div>`);
+    }
+    const sessions = new Map();
+    for (const block of blocks[i]) {
+      const { kind, row } = block;
+      const color = categoryRow(row.category).color;
+      const top = yOf(block.start - begin);
+      const bottom = Math.max(yOf(block.end - begin), top + (kind === "break" ? 22 : 3));
+      const when = `${hhmm(block.start)}–${hhmm(block.end)}`;
+      const length = focusText(block.end - block.start);
+      if (kind === "break") {
+        parts.push(`<div class="break-block" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
+          style="left:${left + 10}px;width:${w - 10}px;top:${top + 1}px;height:${bottom - top - 2}px;line-height:${bottom - top - 6}px">Break ${length}  ${when}</div>`);
+        continue;
+      }
+      if (!sessions.has(row.id)) sessions.set(row.id, { row, top, bottom, paused: 0, marks: [] });
+      const entry = sessions.get(row.id);
+      entry.top = Math.min(entry.top, top);
+      entry.bottom = Math.max(entry.bottom, bottom);
+      if (kind === "pause") {
+        entry.paused += block.end - block.start;
+        entry.marks.push([top, bottom]);
+      }
+    }
+    for (const { row, top, bottom, paused, marks } of sessions.values()) {
+      const cat = categoryRow(row.category);
+      const span = `${hhmm(row.start)}–${hhmm(row.end)}`;
+      const detail = `${span} · ${focusText(row.actual)}${paused ? ` · paused ${focusText(paused)}` : ""}`;
+      const tall = bottom - top >= 44;
+      parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(row.task || "Untitled focus")} · ${detail} · ${esc(cat.name)}"
+        style="left:${left}px;width:${w}px;top:${top}px;height:${bottom - top}px;background:${esc(cat.color)}">
+        ${tall ? `<div class="t">${esc(row.task || "Untitled focus")}</div><div class="l">${detail}</div><div class="l">${esc(cat.name)}</div>`
+          : `<div class="l">${hhmm(row.start)}  ${esc(row.task || "Untitled focus")}</div>`}</div>`);
+      for (const [a, b] of marks) {
+        parts.push(`<div class="pause-mark" style="left:${left}px;top:${a}px;height:${b - a}px;background:${shade(cat.color)}"></div>`);
+      }
+    }
+    const now = Date.now() / 1000;
+    if (now >= windows[i][0] && now < windows[i][1]) {
+      parts.push(`<div class="now-line" style="left:${x0}px;width:${column}px;top:${yOf(now - begin)}px"></div>`);
+    }
+  });
+  box.innerHTML = parts.join("");
+  box.onclick = (e) => {
+    const edit = e.target.closest("[data-edit]")?.dataset.edit;
+    if (edit) return editSession(data().sessions.find((r) => r.id === edit));
+    const planId = e.target.closest("[data-plan-edit]")?.dataset.planEdit;
+    if (planId) return editPlan(data().plans.find((p) => p.id === planId));
+    const day = e.target.closest("[data-day]")?.dataset.day;
+    if (day) return openDay(day);
+    const rect = box.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const yy = e.clientY - rect.top;
+    const index = Math.floor((x - gutter) / column);
+    if (x < gutter || index < 0 || index >= days.length || yy < header) return;
+    const row = rows.find((r) => yy >= r.top && yy <= r.top + (r.active ? hourH : band));
+    if (!row) return;
+    const offset = row.active ? (row.first + (yy - row.top) / hourH) * 3600 : row.first * 3600;
+    const moment = windows[index][0] + Math.floor(offset / 900) * 900;
+    editPlan(null, `${localDay(moment)} ${hhmm(moment)}`);
+  };
+}
+
+// ---------- insights ----------
+
+function insightsView() {
+  const rows = data().sessions;
+  const totals = dailyTotals(rows);
+  const day = today();
+  const week = weekStart(day);
+  const goal = settings().daily;
+  const weekly = settings().weekly;
+  const sum = (from, to) => Object.entries(totals).filter(([d]) => d >= from && d <= to).reduce((s, [, v]) => s + v, 0);
+  const total = sum(week, day);
+  const previous = sum(addDays(week, -7), addDays(week, -1));
+  const [current, longest] = streaks(totals, data().rests, goal * 60, day);
+  const due = occurrences(data(), week, day).filter((p) => p.done
+    || (p.start + p.duration < Date.now() / 1000 && !data().rests.includes(localDay(p.start))));
+  const completed = due.filter((p) => p.done).length;
+  const metric = (title, value) => `<div class="card"><div class="grow"><div class="title">${title}</div><div class="muted">${value}</div></div></div>`;
+  const parts = [
+    metric("Focus goals", `Today ${focusText(totals[day] ?? 0)} of ${goal} min · This week ${focusText(total)} of ${weekly} min · Last week ${focusText(previous)}`),
+    metric("Consistency", `Current streak ${current} days · Longest ${longest} days · Highest day ${focusText(Math.max(0, ...Object.values(totals)))}`),
+    metric("Weekly commitments", due.length ? `${Math.round(100 * completed / due.length)}% completed (${completed} of ${due.length}) · ${due.length - completed} missed` : "No commitments due this week."),
+  ];
+  if (rows.length) {
+    const pauses = rows.reduce((s, r) => s + r.pauses.length, 0);
+    parts.push(metric("Interruptions", `${(pauses / rows.length).toFixed(1)} pauses per session (${rows.length} sessions)`));
+  }
+  const hour = (r) => `${pad(new Date(r.start * 1000).getHours())}:00`;
+  const weekday = (r) => new Date(r.start * 1000).toLocaleString("en-GB", { weekday: "long" });
+  parts.push("<h2>Focus quality patterns</h2>");
+  for (const [label, classify] of [["Start hour", hour], ["Weekday", weekday],
+    ["Work category", (r) => categoryRow(r.category).name]]) {
+    const results = ranked(rows, classify);
+    parts.push(metric(label, results.length ? results.slice(0, 4).map(([n, score, count]) => `${esc(n)} ${score.toFixed(1)} (${count} sessions)`).join(" · ")
+      : "Rate at least 3 sessions per group in History to see this."));
+  }
+  main.innerHTML = `<h1>Productivity insights</h1>${parts.join("")}`;
+}
+
+// ---------- data ----------
+
+function download(name, text, type) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type }));
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+function exportCsv() {
+  const names = Object.fromEntries(data().categories.map((c) => [c.id, c.name]));
+  const fields = ["id", "task", "category", "category_id", "start", "end", "planned", "actual", "extensions",
+    "break_seconds", "break_status", "pauses", "breaks", "status", "notes", "quality", "plan"];
+  const cell = (value) => {
+    let text = String(value ?? "");
+    if (/^[=+\-@]/.test(text.trimStart())) text = `'${text}`;
+    return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  };
+  const lines = data().sessions.map((r) => fields.map((f) => cell({
+    ...r, category: names[r.category] ?? "", category_id: r.category,
+    start: new Date(r.start * 1000).toISOString(), end: new Date(r.end * 1000).toISOString(),
+    pauses: JSON.stringify(r.pauses), breaks: JSON.stringify(r.breaks ?? []),
+  }[f])).join(","));
+  download(`pomodoro-${today()}.csv`, "﻿" + [fields.join(","), ...lines].join("\n"), "text/csv");
+  setNotice("Sessions saved as a spreadsheet.");
+}
+
+function dataView() {
+  main.innerHTML = `<h1>Data</h1>
+    <div class="card"><div class="grow"><div class="title">Session spreadsheet</div><div class="muted">CSV file of every focus session</div></div>
+      <button class="btn" id="csv">Export sessions</button></div>
+    <div class="card"><div class="grow"><div class="title">Backup</div><div class="muted">Sessions, schedule and settings in one file</div></div>
+      <button class="btn" id="backup">Save backup</button></div>
+    <div class="card"><div class="grow"><div class="title">Restore a backup</div><div class="muted">Replaces the data on this device. Desktop backups work too.</div></div>
+      <button class="btn" id="restore">Choose backup</button><input type="file" id="file" accept=".json" hidden></div>
+    <div class="row" style="margin-top:20px"><h2 style="margin:0">Categories</h2><span class="spacer"></span>
+      <button class="btn icon" id="add-cat" title="Add category" aria-label="Add category">+</button></div>
+    <div id="cats" style="margin-top:8px">${data().categories.map((c) => `<div class="card">
+      <div class="grow"><span class="swatch" style="background:${esc(c.color)}"></span><b>${esc(c.name)}</b></div>
+      <button class="btn icon" data-cat-edit="${esc(c.id)}" title="Edit category" aria-label="Edit category">✏️</button>
+      <button class="btn icon" data-cat-delete="${esc(c.id)}" title="Delete category" aria-label="Delete category">🗑️</button></div>`).join("")}</div>`;
+  main.querySelector("#csv").onclick = exportCsv;
+  main.querySelector("#backup").onclick = () => {
+    download(`pomodoro-backup-${today()}.json`, JSON.stringify(data(), null, 1), "application/json");
+    setNotice("Backup saved.");
+  };
+  const file = main.querySelector("#file");
+  main.querySelector("#restore").onclick = () => {
+    if (timer.state.phase !== "idle") return setNotice("Finish the current focus and break before restoring a backup.");
+    file.click();
+  };
+  file.onchange = async () => {
+    try {
+      const replacement = normalize(JSON.parse(await file.files[0].text()));
+      if (!Array.isArray(replacement.sessions) || !Array.isArray(replacement.categories)) throw new Error("This is not an Adaptive Pomodoro backup.");
+      if (!confirm(`Replace the data on this device (${data().sessions.length} sessions) with this backup (${replacement.sessions.length} sessions)?`)) return;
+      localStorage.setItem(`${KEY}-before-restore`, JSON.stringify(data()));
+      timer.data = replacement;
+      timer.save();
+      setNotice("Backup restored. The previous data is kept on this device as a recovery copy.");
+      render();
+    } catch (error) {
+      setNotice(`Restore failed: ${error.message}`);
+    }
+  };
+  main.querySelector("#add-cat").onclick = () => editCategory();
+  main.querySelector("#cats").onclick = (e) => {
+    const edit = e.target.closest("[data-cat-edit]")?.dataset.catEdit;
+    if (edit) editCategory(data().categories.find((c) => c.id === edit));
+    const remove = e.target.closest("[data-cat-delete]")?.dataset.catDelete;
+    if (remove) deleteCategory(data().categories.find((c) => c.id === remove));
+  };
+}
+
+function editCategory(row) {
+  const existing = Boolean(row);
+  row ??= { name: "", color: COLORS[data().categories.length % COLORS.length] };
+  formDialog(existing ? "Edit category" : "New category", [["name", "Name", row.name], ["color", "Color (#RRGGBB)", row.color]], (v) => {
+    const name = v.name.trim();
+    const problems = [];
+    if (!name) problems.push("Name: enter a name.");
+    if (name.toLowerCase() === "uncategorized" || data().categories.some((c) => c !== row && c.name.toLowerCase() === name.toLowerCase())) {
+      problems.push("Name: this category already exists.");
+    }
+    if (!/^#[0-9a-fA-F]{6}$/.test(v.color.trim())) problems.push("Color: enter a color such as #d5a187.");
+    if (problems.length) return problems;
+    Object.assign(row, { name, color: v.color.trim() });
+    if (!existing) data().categories.push({ id: uid(), ...row });
+    return [];
+  });
+  const input = dialog.querySelector("#f-color");
+  input.insertAdjacentHTML("afterend", `<input type="color" value="${esc(row.color)}" style="width:60px;height:42px" aria-label="Pick color">`);
+  input.nextElementSibling.oninput = (e) => { input.value = e.target.value; };
+}
+
+function deleteCategory(row) {
+  const used = ["sessions", "plans"].reduce((n, group) => n + data()[group].filter((r) => r.category === row.id).length, 0);
+  if (used) return setNotice(`${row.name} is used by ${used} sessions or planned blocks, so it cannot be deleted.`);
+  if (!confirm(`Delete the category ${row.name}?`)) return;
+  data().categories.splice(data().categories.indexOf(row), 1);
+  timer.save();
+  render();
+}
+
+// ---------- settings ----------
+
+const HINTS = {
+  earned_breaks: "Focus counts up until you pause, end it, or take an earned break. Turn off to use fixed timers.",
+  short_work: "Minutes of focus that earn the short break on the right. Shorter focus earns a share.",
+  long_work: "Minutes of focus that earn the long break on the right. Shorter focus earns a share.",
+  focus: "Fixed timer only. Minutes and seconds, such as 20:00.",
+  short: "Fixed timer only. Minutes and seconds, such as 5:00.",
+  long: "Fixed timer only. Minutes and seconds, such as 15:00.",
+  cycle: "Fixed timer only. Completed focus sessions that earn a long break.",
+  countdown: "Seconds between pressing Start and the timer beginning. 0 starts right away.",
+  auto_break: "Starts a break as soon as focus ends. With the stopwatch, END FOCUS starts your earned short break.",
+  auto_focus: "Starts the next focus session when a break runs out or is skipped.",
+  mandatory: "Turns off skipping and shortening breaks.",
+  skip: "Lets you go straight to focus without the break.",
+  shorten: "Lets you take one minute off a running break.",
+  extend: "Shows a button that adds one minute to a running break.",
+  extend_focus: "Shows a button that adds five minutes to a fixed focus timer.",
+  start_sound: "Plays when focus or a break begins. Picking one plays it.",
+  end_sound: "Plays when a timer ends and waits for you. Picking one plays it.",
+  beeps: "How many times the sound repeats. Picking a number plays it.",
+  beep_speed: "Time between beeps. Picking a speed plays it.",
+  volume: "Release the slider to hear the selected sound. 0% is silent.",
+  silent: "Mutes timer sounds. Picking a sound here still plays it.",
+  notifications: "Shows a phone or Windows message when time runs out while the app is in the background.",
+  keep_awake: "Keeps the screen on while a timer runs, so the alert can play. Uses more battery.",
+  warning: "Seconds before a timer ends to send a warning. 0 turns it off.",
+  theme: "Changes the colors right away.",
+  daily: "Focus time each day that keeps your streak. Hours and minutes, such as 1:30.",
+  weekly: "Minutes of focus you want each week. The week starts Monday.",
+  reminder: "Hour of the day to remind you if the streak goal is not reached. 18 is 6 p.m. 0 turns it off.",
+};
+
+function settingsView() {
+  const s = settings();
+  const mmss = (v) => `${Math.floor(v / 60)}:${pad(v % 60)}`;
+  const toggle = (key, title) => row(key, title, `<input type="checkbox" class="switch" name="${key}" ${s[key] ? "checked" : ""}>`);
+  const number = (key, title, value = s[key]) => row(key, title, `<input class="field small" name="${key}" value="${esc(value)}">`);
+  const choice = (key, title, options) => row(key, title, `<select class="field" name="${key}">${options.map((o) =>
+    `<option ${String(o) === String(s[key]) ? "selected" : ""}>${o}</option>`).join("")}</select>`);
+  function row(key, title, control) {
+    return `<div class="setting" title="${esc(HINTS[key] ?? "")}"><div class="what"><b>${title}</b></div><div class="control">${control}</div></div>`;
+  }
+  const earn = (kind, title) => `<div class="setting" title="${esc(HINTS[`${kind}_work`])}"><div class="what"><b>${title}</b></div>
+    <div class="control">For every <input class="field small" name="${kind}_work" value="${s[`${kind}_work`]}"> min focus, allow
+    <input class="field small" name="${kind}_earn" value="${s[`${kind}_earn`]}"> min break</div></div>`;
+  const sections = {
+    Timer: toggle("earned_breaks", "Stopwatch with earned breaks") + earn("short", "Short break earned") + earn("long", "Long break earned")
+      + number("focus", "Focus length", mmss(s.focus)) + number("short", "Short break", mmss(s.short)) + number("long", "Long break", mmss(s.long))
+      + number("cycle", "Focus sessions before a long break") + number("countdown", "Countdown before starting (seconds)"),
+    "Start & breaks": toggle("auto_break", "Start the break after focus") + toggle("auto_focus", "Start the next focus session after a break")
+      + toggle("mandatory", "Require the full break") + toggle("skip", "Allow skipping breaks") + toggle("shorten", "Allow shortening a break by one minute")
+      + toggle("extend", "Allow adding one minute to a break") + toggle("extend_focus", "Allow adding five minutes to focus"),
+    Alerts: choice("start_sound", "Start sound", ALERT_TONES) + choice("end_sound", "End sound", ALERT_TONES)
+      + choice("beeps", "Beeps per alert", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) + choice("beep_speed", "Beep speed", BEEP_SPEEDS)
+      + row("volume", "Sound volume", `<input type="range" name="volume" min="0" max="100" value="${s.volume}"><span id="vol">${s.volume}%</span>`)
+      + toggle("silent", "Mute timer sounds") + toggle("notifications", "Show notifications") + toggle("keep_awake", "Keep screen on during a timer")
+      + number("warning", "Advance warning (seconds)"),
+    Appearance: choice("theme", "Color theme", Object.keys(THEMES)),
+    Goals: number("daily", "Daily streak goal (hours:minutes)", `${Math.floor(s.daily / 60)}:${pad(s.daily % 60)}`)
+      + number("weekly", "Weekly focus goal (minutes)") + number("reminder", "Daily goal reminder (hour)"),
+  };
+  main.innerHTML = `<h1>Settings</h1><div class="settings">
+    <nav class="sections">${Object.keys(sections).map((n) => `<button data-section="${n}" class="${n === ui.section ? "on" : ""}">${n}</button>`).join("")}</nav>
+    <form id="settings-form"><div class="errors" id="errors" style="color:#ffb4a8"></div>
+      ${Object.entries(sections).map(([n, html]) => `<div data-page-section="${n}" ${n === ui.section ? "" : "hidden"}><h2>${n}</h2>${html}</div>`).join("")}
+      <div class="footer-save"><button class="btn primary" type="submit">Save settings</button></div></form></div>`;
+  const form = main.querySelector("#settings-form");
+  main.querySelector(".sections").onclick = (e) => {
+    const name = e.target.closest("[data-section]")?.dataset.section;
+    if (!name) return;
+    ui.section = name;
+    main.querySelectorAll("[data-section]").forEach((b) => b.classList.toggle("on", b.dataset.section === name));
+    main.querySelectorAll("[data-page-section]").forEach((p) => { p.hidden = p.dataset.pageSection !== name; });
+  };
+  let lastSound = s.end_sound;
+  const listen = () => {
+    const volume = Number(form.volume.value);
+    if (!volume) return setNotice("Volume is 0%. Raise it to hear the sound.");
+    playAlert(lastSound, volume, Number(form.beeps.value), form.beep_speed.value);
+  };
+  form.start_sound.onchange = (e) => { lastSound = e.target.value; listen(); };
+  form.end_sound.onchange = (e) => { lastSound = e.target.value; listen(); };
+  form.beeps.onchange = listen;
+  form.beep_speed.onchange = listen;
+  form.volume.oninput = () => { main.querySelector("#vol").textContent = `${form.volume.value}%`; };
+  form.volume.onchange = listen;
+  form.theme.onchange = () => {
+    // The theme applies at once; other unsaved edits stay in the form.
+    settings().theme = form.theme.value;
+    timer.save();
+    applyTheme();
+  };
+  const syncBreaks = () => { form.skip.disabled = form.shorten.disabled = form.mandatory.checked; };
+  form.mandatory.onchange = syncBreaks;
+  syncBreaks();
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const proposed = {};
+    const problems = [];
+    for (const key of ["earned_breaks", "auto_break", "auto_focus", "mandatory", "skip", "shorten", "extend",
+      "extend_focus", "silent", "notifications", "keep_awake"]) proposed[key] = form[key].checked;
+    for (const key of ["start_sound", "end_sound", "beep_speed", "theme"]) proposed[key] = form[key].value;
+    const whole = { cycle: [1, 99], countdown: [0, 3600], warning: [0, 3600], weekly: [1, 10080], reminder: [0, 23],
+      short_work: [1, 600], short_earn: [1, 600], long_work: [1, 600], long_earn: [1, 600], beeps: [1, 10], volume: [0, 100] };
+    for (const [key, [low, high]] of Object.entries(whole)) {
+      const value = Number(form[key].value);
+      if (!Number.isInteger(value) || value < low || value > high) problems.push(`${key.replace("_", " ")}: enter a whole number from ${low} to ${high}.`);
+      proposed[key] = value;
+    }
+    for (const key of ["focus", "short", "long", "daily"]) {
+      const match = /^(\d+):(\d{2})$/.exec(form[key].value.trim());
+      const value = match && Number(match[2]) < 60 ? Number(match[1]) * 60 + Number(match[2]) : NaN;
+      if (!(value >= 1 && value <= (key === "daily" ? 1440 : 359999))) {
+        problems.push(key === "daily" ? "Daily streak goal: enter hours:minutes, such as 1:30." : `${key}: enter minutes:seconds, such as 20:00.`);
+      }
+      proposed[key] = value;
+    }
+    if (problems.length) {
+      main.querySelector("#errors").innerHTML = problems.map(esc).join("<br>");
+      return;
+    }
+    Object.assign(settings(), proposed);
+    timer.save();
+    keepAwake();
+    setNotice("Settings saved.");
+    render();
+  };
+}
+
+// ---------- loop ----------
+
+function pulse() {
+  const before = data().sessions.length;
+  timer.tick();
+  if (ui.page === "Timer") {
+    if (data().sessions.length !== before) timerView();
+    else paintTimer();
+  }
+  const s = settings();
+  const hour = new Date().getHours();
+  if (s.reminder && hour === s.reminder && data().reminder_day !== today()) {
+    data().reminder_day = today();
+    timer.save();
+    if ((dailyTotals(data().sessions)[today()] ?? 0) < s.daily * 60) notify("Your streak goal for today is not reached yet.", s);
+  }
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey && e.code === "Space") {
+    e.preventDefault();
+    const first = timer.actions()[0];
+    if (PRIMARY.includes(first)) command(first);
+  }
+});
+window.addEventListener("storage", (e) => {
+  // Another tab changed the data: load it so two tabs never overwrite each other.
+  if (e.key === KEY) { timer.data = normalize(store.load()); render(); }
+});
+
+render();
+keepAwake();
+setInterval(pulse, 250);
+window.pomodoro = { timer, ui, render, navigate, openDay };
