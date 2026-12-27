@@ -75,13 +75,18 @@ check(await run(`document.querySelector(".streak-number").textContent.trim()`) =
 await shot("1-timer");
 
 // Timer: start, pause, resume, end with automatic break.
-await run(`pomodoro.timer.settings.auto_break = true`);
+await run(`pomodoro.timer.settings.auto_break = true;
+  document.querySelector("#category").value = "1"; document.querySelector("#category").dispatchEvent(new Event("change"))`);
 await run(`document.querySelector('[data-action="START FOCUS"]').click()`);
 await sleep(2500);
 check(await run(`document.querySelector("#state-label").textContent`) === "Focus", "START FOCUS runs the stopwatch");
 check(await run(`document.querySelector("#digits").textContent`) !== "00:00", "the stopwatch counts up");
 await run(`document.querySelector("#task").value = "Chemistry"; document.querySelector("#task").dispatchEvent(new Event("input"))`);
-check(await run(`document.querySelector("#session-label").textContent`) === "Chemistry", "typing a title during focus updates that session");
+check(await run(`document.querySelector("#session-label").textContent`) === "Chemistry · Exam prep",
+  "the running timer shows the title and category from the Timer page");
+await run(`document.querySelector("#category").value = "0"; document.querySelector("#category").dispatchEvent(new Event("change"))`);
+check(await run(`document.querySelector("#session-label").textContent`) === "Chemistry · Homework",
+  "changing the category during focus updates that session");
 await run(`document.querySelector('[data-action="PAUSE"]').click()`);
 check(await run(`document.querySelector("#state-label").textContent`) === "Focus paused", "PAUSE pauses");
 await run(`document.querySelector('[data-action="RESUME"]').click()`);
@@ -92,7 +97,10 @@ check(await run(`document.querySelector("#state-label").textContent`) === "Short
 await shot("2-break");
 await run(`document.querySelector('[data-action="END BREAK"]').click()`);
 check(await run(`pomodoro.timer.state.phase`) === "idle", "END BREAK returns to idle");
-check(await run(`pomodoro.timer.data.sessions.at(-1).task`) === "Chemistry", "the session keeps its task name");
+check(await run(`(() => {
+  const session = pomodoro.timer.data.sessions.at(-1);
+  return session.task === "Chemistry" && session.category === "0";
+})()`), "the session saves both fields from the Timer page");
 
 // Every screen renders without errors.
 for (const page of ["History", "Calendar", "Insights", "Data", "Settings"]) {
@@ -119,6 +127,9 @@ const shortSessionFits = `(() => {
 check(await run(`document.querySelectorAll(".timeline .block").length`) >= 2, "Day view shows the focus blocks");
 check(await run(`document.querySelectorAll(".timeline .break-block").length`) >= 2, "Day view shows the breaks");
 check(await run(shortSessionFits), "Day view keeps a four-minute session's title and duration visible");
+check(await run(`[...document.querySelectorAll(".timeline .block")].some((item) =>
+  item.querySelector(".t")?.textContent === "Quick review" && item.querySelector(".block-category")?.textContent === "Reading")`),
+  "a short Calendar block shows both its activity and category");
 check(await run(`(() => {
   const box = [...document.querySelectorAll(".timeline .block")].find((item) => item.title.includes("Quick review"));
   const rest = [...document.querySelectorAll(".timeline .break-block")].find((item) => item.dataset.edit === box.dataset.edit);

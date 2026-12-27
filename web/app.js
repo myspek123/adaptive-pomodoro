@@ -137,7 +137,10 @@ function timerView() {
     timer.setFocusDetails({ task: e.target.value });
     paintTimer();
   });
-  main.querySelector("#category").addEventListener("change", (e) => timer.setFocusDetails({ category: e.target.value }));
+  main.querySelector("#category").addEventListener("change", (e) => {
+    timer.setFocusDetails({ category: e.target.value });
+    paintTimer();
+  });
   main.querySelector("#actions").addEventListener("click", (e) => {
     const action = e.target.closest("[data-action]")?.dataset.action;
     if (action) command(action);
@@ -188,13 +191,15 @@ function paintTimer() {
   } else earned.textContent = "";
   const actions = timer.actions();
   const details = s.details ?? {};
-  const signature = JSON.stringify([label, actions, s.id, details.task]);
+  const signature = JSON.stringify([label, actions, s.id, details.task, details.category]);
   if (signature === ui.signature) return;
   ui.signature = signature;
   document.getElementById("state-label").textContent = label;
   document.getElementById("actions").innerHTML = actions.map((a) =>
     `<button class="btn action" data-action="${a}">${a}</button>`).join("");
-  document.getElementById("session-label").textContent = kind === "focus" && details.task ? details.task : "";
+  document.getElementById("session-label").textContent = kind === "focus"
+    ? [details.task, details.category && categoryRow(details.category).name].filter(Boolean).join(" · ")
+    : "";
 }
 
 // ---------- screen wake lock ----------
@@ -623,8 +628,8 @@ function drawTimeline(box, days, windows, blocks, plans) {
       addEvent(top, bottom, 44, (left, w, displayTop, height) => {
         parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(row.task || "Untitled focus")} · ${detail} · ${esc(cat.name)}"
           style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;background:${esc(cat.color)}">
-          <div class="t">${esc(row.task || "Untitled focus")}</div><div class="l">${detail}</div>
-          ${height >= 62 ? `<div class="l">${esc(cat.name)}</div>` : ""}</div>`);
+          <div class="block-heading"><div class="t">${esc(row.task || "Untitled focus")}</div>
+          <div class="block-category">${esc(cat.name)}</div></div><div class="l">${detail}</div></div>`);
         for (const [a, b] of marks) {
           parts.push(`<div class="pause-mark" style="left:${left}px;top:${a}px;height:${b - a}px;background:${shade(cat.color)}"></div>`);
         }
