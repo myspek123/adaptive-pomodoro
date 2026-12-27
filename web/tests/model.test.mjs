@@ -55,6 +55,32 @@ test("END FOCUS starts the earned short break when auto break is on", () => {
   assert.equal(env.timer.state.phase, "idle");
 });
 
+test("editing a running focus title persists it without losing its scheduled block", () => {
+  const env = setup();
+  env.timer.command("START FOCUS", { plan: "scheduled-block", duration: 1500 });
+  env.advance(60);
+  env.timer.setFocusDetails({ task: "  Important work  ", category: "0" });
+  env.reopen();
+  assert.equal(env.timer.state.details.task, "Important work");
+  env.timer.command("END FOCUS");
+  assert.deepEqual(env.timer.data.sessions.map(({ task, category, plan, actual }) => [task, category, plan, actual]),
+    [["Important work", "0", "scheduled-block", 60]]);
+});
+
+test("a title entered during a break applies to the next automatically started focus", () => {
+  const env = setup();
+  Object.assign(env.timer.settings, { auto_break: true, auto_focus: true });
+  env.timer.setFocusDetails({ task: "Reading" });
+  env.timer.command("START FOCUS");
+  env.advance(25 * 60);
+  env.timer.command("END FOCUS");
+  env.timer.setFocusDetails({ task: "Homework", category: "0" });
+  env.advance(300);
+  assert.equal(env.timer.state.kind, "focus");
+  assert.equal(env.timer.state.details.task, "Homework");
+  assert.equal(env.timer.data.sessions[0].task, "Reading");
+});
+
 test("fixed timer completes once and warns once", () => {
   const env = setup();
   Object.assign(env.timer.settings, { earned_breaks: false, focus: 60, warning: 10, auto_break: false });

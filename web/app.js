@@ -22,7 +22,6 @@ const store = {
 };
 const ui = {
   page: sessionStorage.getItem("page") || "Timer", span: "Month", day: today(), section: "Timer",
-  task: "", category: "",
 };
 const main = document.getElementById("main");
 const dialog = document.getElementById("dialog");
@@ -99,15 +98,14 @@ function command(action, details) {
   if (action === "START FOCUS" && "Notification" in window && Notification.permission === "default") {
     Notification.requestPermission();
   }
-  const base = { task: ui.task.trim(), category: ui.category };
-  if (!timer.command(action, details ?? base)) setNotice("That action is unavailable right now.");
+  if (!timer.command(action, details)) setNotice("That action is unavailable right now.");
   keepAwake();
   if (ui.page === "Timer") timerView();
 }
 
 function timerView() {
   const categories = data().categories;
-  if (!categories.some((c) => c.id === ui.category)) ui.category = "";
+  const { task, category } = timer.focusDraft;
   const upcoming = occurrences(data(), today(), addDays(today(), 7))
     .filter((p) => p.start >= Date.now() / 1000 && !p.done).sort((a, b) => a.start - b.start)[0];
   main.innerHTML = `
@@ -123,11 +121,11 @@ function timerView() {
       <aside class="side">
         <h2>Set up your sprint</h2>
         <label for="task">What are you working on?</label>
-        <input class="field" id="task" value="${esc(ui.task)}" maxlength="80">
+        <input class="field" id="task" value="${esc(task)}" maxlength="80">
         <label for="category">Category</label>
         <select class="field" id="category">
           <option value="">Uncategorized</option>
-          ${categories.map((c) => `<option value="${esc(c.id)}" ${c.id === ui.category ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
+          ${categories.map((c) => `<option value="${esc(c.id)}" ${c.id === category ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
         </select>
         ${streakHtml()}
         ${upcoming ? `<h2>Next planned block</h2><div>${esc(upcoming.task || "Focus block")}</div>
@@ -135,8 +133,11 @@ function timerView() {
         <div class="hint">Ctrl+Space starts, pauses or resumes</div>
       </aside>
     </div>`;
-  main.querySelector("#task").addEventListener("input", (e) => { ui.task = e.target.value; });
-  main.querySelector("#category").addEventListener("change", (e) => { ui.category = e.target.value; });
+  main.querySelector("#task").addEventListener("input", (e) => {
+    timer.setFocusDetails({ task: e.target.value });
+    paintTimer();
+  });
+  main.querySelector("#category").addEventListener("change", (e) => timer.setFocusDetails({ category: e.target.value }));
   main.querySelector("#actions").addEventListener("click", (e) => {
     const action = e.target.closest("[data-action]")?.dataset.action;
     if (action) command(action);
@@ -186,13 +187,13 @@ function paintTimer() {
     earned.textContent = `Break available   Short ${clock(timer.earnedSeconds("short"))}   Long ${clock(timer.earnedSeconds("long"))}`;
   } else earned.textContent = "";
   const actions = timer.actions();
-  const signature = JSON.stringify([label, actions, s.id]);
+  const details = s.details ?? {};
+  const signature = JSON.stringify([label, actions, s.id, details.task]);
   if (signature === ui.signature) return;
   ui.signature = signature;
   document.getElementById("state-label").textContent = label;
   document.getElementById("actions").innerHTML = actions.map((a) =>
     `<button class="btn action" data-action="${a}">${a}</button>`).join("");
-  const details = s.details ?? {};
   document.getElementById("session-label").textContent = kind === "focus" && details.task ? details.task : "";
 }
 
@@ -496,8 +497,6 @@ function startPlan(plan) {
     setNotice("Finish the current timer before starting a planned block.");
     return;
   }
-  ui.task = plan.task;
-  ui.category = plan.category;
   command("START FOCUS", { task: plan.task, category: plan.category, duration: plan.duration, plan: plan.key });
   navigate("Timer");
 }
@@ -816,7 +815,8 @@ function deleteCategory(row) {
   if (used) return setNotice(`${row.name} is used by ${used} sessions or planned blocks, so it cannot be deleted.`);
   if (!confirm(`Delete the category ${row.name}?`)) return;
   data().categories.splice(data().categories.indexOf(row), 1);
-  timer.save();
+  if (timer.focusDraft.category === row.id) timer.setFocusDetails({ category: "" });
+  else timer.save();
   render();
 }
 

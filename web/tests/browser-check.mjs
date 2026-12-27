@@ -75,11 +75,13 @@ check(await run(`document.querySelector(".streak-number").textContent.trim()`) =
 await shot("1-timer");
 
 // Timer: start, pause, resume, end with automatic break.
-await run(`pomodoro.timer.settings.auto_break = true; document.querySelector("#task").value = "Chemistry"; document.querySelector("#task").dispatchEvent(new Event("input"))`);
+await run(`pomodoro.timer.settings.auto_break = true`);
 await run(`document.querySelector('[data-action="START FOCUS"]').click()`);
 await sleep(2500);
 check(await run(`document.querySelector("#state-label").textContent`) === "Focus", "START FOCUS runs the stopwatch");
 check(await run(`document.querySelector("#digits").textContent`) !== "00:00", "the stopwatch counts up");
+await run(`document.querySelector("#task").value = "Chemistry"; document.querySelector("#task").dispatchEvent(new Event("input"))`);
+check(await run(`document.querySelector("#session-label").textContent`) === "Chemistry", "typing a title during focus updates that session");
 await run(`document.querySelector('[data-action="PAUSE"]').click()`);
 check(await run(`document.querySelector("#state-label").textContent`) === "Focus paused", "PAUSE pauses");
 await run(`document.querySelector('[data-action="RESUME"]').click()`);

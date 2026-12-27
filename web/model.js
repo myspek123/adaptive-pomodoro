@@ -41,6 +41,13 @@ export function breakRatio(settings, kind) {
   return settings[`${kind}_work`] / settings[`${kind}_earn`];
 }
 
+function focusMetadata(details) {
+  return {
+    task: typeof details?.task === "string" ? details.task.trim() : "",
+    category: typeof details?.category === "string" ? details.category : "",
+  };
+}
+
 export function normalize(raw) {
   const data = structuredClone(raw ?? {});
   data.version ??= 1;
@@ -55,6 +62,7 @@ export function normalize(raw) {
   data.presets ??= {};
   data.reminder_day ??= "";
   data.timer ??= { phase: "idle" };
+  data.focus_draft = focusMetadata(data.focus_draft ?? data.timer.details);
   return data;
 }
 
@@ -69,8 +77,19 @@ export class Timer {
 
   get state() { return this.data.timer; }
   get settings() { return this.data.settings; }
+  get focusDraft() { return this.data.focus_draft; }
 
   save() { this.store.save(this.data); }
+
+  setFocusDetails(changes) {
+    const draft = focusMetadata({ ...this.focusDraft, ...changes });
+    this.data.focus_draft = draft;
+    const active = this.state;
+    if (active.kind === "focus" && ["countdown", "running", "paused"].includes(active.phase)) {
+      active.details = { ...active.details, ...draft };
+    }
+    this.save();
+  }
 
   remaining() {
     const s = this.state;
@@ -96,6 +115,10 @@ export class Timer {
   queue(kind, now, details = {}, parent = null, automatic = false) {
     const config = { ...this.settings };
     details = { ...details };
+    if (kind === "focus") {
+      this.data.focus_draft = focusMetadata({ ...this.focusDraft, ...details });
+      details = { ...details, ...this.focusDraft };
+    }
     let planned = details.duration ?? config[kind];
     delete details.duration;
     if (config.earned_breaks && kind !== "focus") planned = this.earnedSeconds(kind, now);
