@@ -94,23 +94,33 @@ await sleep(2500);
 
 check(await run(`document.querySelector("#nav").textContent.includes("Settings")`), "navigation shows every screen");
 check(await run(`getComputedStyle(document.querySelector("#menu-toggle")).display === "none"
-  && document.querySelectorAll("#nav .screen-link").length === 6`), "desktop shows the six screens as tabs");
+  && [...document.querySelectorAll("#nav .screen-link")].map((tab) => tab.textContent).join(",") === "Timer,Calendar,History,Settings"`),
+  "desktop shows the four requested tabs in order");
 check(await run(`pomodoro.timer.settings.short_work === 25 && pomodoro.timer.settings.long_earn === 10`), "old ratio settings became minute pairs");
 check(await run(`document.querySelector(".streak-number").textContent.trim()`) === "3 days", "streak counts the three sample days");
 await shot("1-timer");
 
 // Timer: start, pause, resume, end with automatic break.
+await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="Subjects"]').click();
+  document.querySelector("#add-subject").click(); document.querySelector("#f-name").value = "Science";
+  document.querySelector('dialog button[value="save"]').click();`);
+check(await run(`pomodoro.timer.data.subjects.some((subject) => subject.name === "Science")`), "Settings adds a subject");
+await run(`document.querySelector('[data-page="Timer"]').click()`);
+check(await run(`document.querySelector("#subject").nextElementSibling.htmlFor === "category"`),
+  "Subject appears immediately above Category");
 await run(`pomodoro.timer.settings.auto_break = true;
+  document.querySelector("#subject").value = pomodoro.timer.data.subjects[0].id;
+  document.querySelector("#subject").dispatchEvent(new Event("change"));
   document.querySelector("#category").value = "1"; document.querySelector("#category").dispatchEvent(new Event("change"))`);
 await run(`document.querySelector('[data-action="START FOCUS"]').click()`);
 await sleep(2500);
 check(await run(`document.querySelector("#state-label").textContent`) === "Focus", "START FOCUS runs the stopwatch");
 check(await run(`document.querySelector("#digits").textContent`) !== "00:00", "the stopwatch counts up");
 await run(`document.querySelector("#task").value = "Chemistry"; document.querySelector("#task").dispatchEvent(new Event("input"))`);
-check(await run(`document.querySelector("#session-label").textContent`) === "Chemistry · Exam prep",
-  "the running timer shows the title and category from the Timer page");
+check(await run(`document.querySelector("#session-label").textContent`) === "Chemistry · Science · Exam prep",
+  "the running timer shows the title, subject and category from the Timer page");
 await run(`document.querySelector("#category").value = "0"; document.querySelector("#category").dispatchEvent(new Event("change"))`);
-check(await run(`document.querySelector("#session-label").textContent`) === "Chemistry · Homework",
+check(await run(`document.querySelector("#session-label").textContent`) === "Chemistry · Science · Homework",
   "changing the category during focus updates that session");
 await run(`document.querySelector('[data-action="PAUSE"]').click()`);
 check(await run(`document.querySelector("#state-label").textContent`) === "Focus paused", "PAUSE pauses");
@@ -124,16 +134,29 @@ await run(`document.querySelector('[data-action="END BREAK"]').click()`);
 check(await run(`pomodoro.timer.state.phase`) === "idle", "END BREAK returns to idle");
 check(await run(`(() => {
   const session = pomodoro.timer.data.sessions.at(-1);
-  return session.task === "Chemistry" && session.category === "0";
+  return session.task === "Chemistry" && session.subject === pomodoro.timer.data.subjects[0].id && session.category === "0";
 })()`), "the session saves both fields from the Timer page");
 
 // Every screen renders without errors.
-for (const page of ["History", "Calendar", "Insights", "Data", "Settings"]) {
+for (const page of ["History", "Calendar", "Settings"]) {
   await run(`document.querySelector('[data-page="${page}"]').click()`);
   await sleep(250);
   check(await run(`document.querySelector("#main").children.length > 0`), `${page} renders`);
   await shot(`3-${page.toLowerCase()}`);
 }
+await run(`document.querySelector('[data-section="Timer"]').click()`);
+check(await run(`!document.querySelector('[name="earned_breaks"], [name="focus"], [name="short"], [name="long"]')
+  && document.querySelector('[name="short_work"]') && document.querySelector('[name="long_work"]') != null`),
+  "Timer settings contain earned break ratios without fixed controls");
+for (const [section, heading] of [["Insights", "Productivity insights"], ["Data", "Data"]]) {
+  await run(`document.querySelector('[data-section="${section}"]').click()`);
+  check(await run(`document.querySelector("#settings-tool h2").textContent === "${heading}"
+    && !document.querySelector("#settings-tool").hidden`), `${section} opens within Settings`);
+}
+await run(`document.querySelector('[data-section="Subjects"]').click(); document.querySelector('[data-subject-edit]').click();
+  document.querySelector("#f-name").value = "Physics"; document.querySelector('dialog button[value="save"]').click();
+  document.querySelector('[data-page="History"]').click();`);
+check(await run(`document.querySelector("#main").textContent.includes("Physics")`), "renaming a subject updates existing History labels");
 
 // Calendar day and week.
 await run(`document.querySelector('[data-page="Calendar"]').click()`);

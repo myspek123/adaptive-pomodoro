@@ -13,15 +13,18 @@ const THEMES = {
   Slate: ["#1a1e23", "#242b33", "#364453", "#edf1f7", "#b3bfce"],
 };
 const PAUSED = "#e4c078";
-const PAGES = ["Timer", "History", "Calendar", "Insights", "Data", "Settings"];
+const PAGES = ["Timer", "Calendar", "History", "Settings"];
 const PRIMARY = ["START FOCUS", "PAUSE", "RESUME", "START BREAK"];
 
 const store = {
   load: () => JSON.parse(localStorage.getItem(KEY) || "{}"),
   save: (data) => localStorage.setItem(KEY, JSON.stringify(data)),
 };
+const savedPage = sessionStorage.getItem("page");
+const savedSettingsTool = ["Insights", "Data"].find((page) => page === savedPage);
 const ui = {
-  page: sessionStorage.getItem("page") || "Timer", span: "Month", day: today(), section: "Timer",
+  page: savedSettingsTool ? "Settings" : PAGES.includes(savedPage) ? savedPage : "Timer",
+  span: "Month", day: today(), section: savedSettingsTool ?? "Timer",
 };
 const main = document.getElementById("main");
 const dialog = document.getElementById("dialog");
@@ -52,6 +55,10 @@ function sound(event, config) {
 
 function categoryRow(id) {
   return data().categories.find((c) => c.id === id) ?? { id: "", name: "Uncategorized", color: THEMES[settings().theme][4] };
+}
+
+function subjectName(id) {
+  return data().subjects.find((subject) => subject.id === id)?.name ?? "";
 }
 
 function applyTheme() {
@@ -96,8 +103,7 @@ function render() {
   nav.innerHTML = PAGES.map((p) =>
     `<button class="screen-link" data-page="${p}"${p === ui.page ? ' aria-current="page"' : ""}>${p}</button>`).join("");
   main.innerHTML = "";
-  ({ Timer: timerView, History: historyView, Calendar: calendarView, Insights: insightsView,
-    Data: dataView, Settings: settingsView })[ui.page]();
+  ({ Timer: timerView, Calendar: calendarView, History: historyView, Settings: settingsView })[ui.page]();
 }
 
 nav.addEventListener("click", (e) => {
@@ -127,8 +133,7 @@ function command(action, details) {
 }
 
 function timerView() {
-  const categories = data().categories;
-  const { task, category } = timer.focusDraft;
+  const { task, subject, category } = timer.focusDraft;
   const upcoming = occurrences(data(), today(), addDays(today(), 7))
     .filter((p) => p.start >= Date.now() / 1000 && !p.done).sort((a, b) => a.start - b.start)[0];
   main.innerHTML = `
@@ -145,11 +150,10 @@ function timerView() {
         <h2>Set up your sprint</h2>
         <label for="task">What are you working on?</label>
         <input class="field" id="task" value="${esc(task)}" maxlength="80">
+        <label for="subject">Subject</label>
+        <select class="field" id="subject">${subjectOptions(subject)}</select>
         <label for="category">Category</label>
-        <select class="field" id="category">
-          <option value="">Uncategorized</option>
-          ${categories.map((c) => `<option value="${esc(c.id)}" ${c.id === category ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
-        </select>
+        <select class="field" id="category">${categoryOptions(category)}</select>
         ${streakHtml()}
         ${upcoming ? `<h2>Next planned block</h2><div>${esc(upcoming.task || "Focus block")}</div>
           <div class="muted">${fullDate(localDay(upcoming.start))} ${hhmm(upcoming.start)}</div>` : ""}
@@ -158,6 +162,10 @@ function timerView() {
     </div>`;
   main.querySelector("#task").addEventListener("input", (e) => {
     timer.setFocusDetails({ task: e.target.value });
+    paintTimer();
+  });
+  main.querySelector("#subject").addEventListener("change", (e) => {
+    timer.setFocusDetails({ subject: e.target.value });
     paintTimer();
   });
   main.querySelector("#category").addEventListener("change", (e) => {
@@ -200,7 +208,9 @@ function paintTimer() {
     running: name, paused: "Focus paused" }[s.phase];
   const stopwatch = kind === "focus" && (s.config ?? settings()).earned_breaks;
   const seconds = stopwatch && s.phase !== "countdown" ? timer.elapsed() : Math.ceil(timer.remaining());
-  document.getElementById("digits").textContent = clock(seconds);
+  const digits = document.getElementById("digits");
+  digits.textContent = clock(seconds);
+  digits.classList.toggle("with-hours", seconds >= 3600);
   const color = s.phase === "paused" ? PAUSED : kind === "focus" ? "var(--focus)" : "var(--break)";
   card.style.setProperty("--state", color);
   const planned = (s.planned ?? settings().focus) + (s.extensions ?? 0);
@@ -214,14 +224,14 @@ function paintTimer() {
   } else earned.textContent = "";
   const actions = timer.actions();
   const details = s.details ?? {};
-  const signature = JSON.stringify([label, actions, s.id, details.task, details.category]);
+  const signature = JSON.stringify([label, actions, s.id, details.task, details.subject, details.category]);
   if (signature === ui.signature) return;
   ui.signature = signature;
   document.getElementById("state-label").textContent = label;
   document.getElementById("actions").innerHTML = actions.map((a) =>
     `<button class="btn action" data-action="${a}">${a}</button>`).join("");
   document.getElementById("session-label").textContent = kind === "focus"
-    ? [details.task, details.category && categoryRow(details.category).name].filter(Boolean).join(" · ")
+    ? [details.task, subjectName(details.subject), details.category && categoryRow(details.category).name].filter(Boolean).join(" · ")
     : "";
 }
 
@@ -261,12 +271,13 @@ function historyView() {
 
 function sessionCard(row) {
   const cat = categoryRow(row.category);
+  const subject = subjectName(row.subject);
   const day = localDay(row.start);
   const end = localDay(row.end) === day ? hhmm(row.end) : `${fullDate(localDay(row.end))} ${hhmm(row.end)}`;
   return `<div class="card">
     <div class="grow">
       <div class="title">${esc(row.task || "Untitled focus")}</div>
-      <div><span class="swatch" style="background:${esc(cat.color)}"></span>${fullDate(day)} · ${esc(cat.name)} · ${row.status[0].toUpperCase() + row.status.slice(1)}</div>
+      <div><span class="swatch" style="background:${esc(cat.color)}"></span>${fullDate(day)} · ${esc(cat.name)}${subject ? ` · ${esc(subject)}` : ""} · ${row.status[0].toUpperCase() + row.status.slice(1)}</div>
       <div class="muted">${hhmm(row.start)} to ${end} · ${focusText(row.actual)} focused · ${row.pauses.length} pauses · ${focusText(row.break_seconds)} break</div>
     </div>
     <button class="btn icon" data-edit="${esc(row.id)}" title="Edit session" aria-label="Edit session">✏️</button>
@@ -278,6 +289,11 @@ function sessionCard(row) {
 function categoryOptions(selected) {
   return `<option value="">Uncategorized</option>` + data().categories.map((c) =>
     `<option value="${esc(c.id)}" ${c.id === selected ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+}
+
+function subjectOptions(selected) {
+  return '<option value="">No subject</option>' + data().subjects.map(({ id, name }) =>
+    `<option value="${esc(id)}" ${id === selected ? "selected" : ""}>${esc(name)}</option>`).join("");
 }
 
 function formDialog(title, fields, onSave, onDelete) {
@@ -340,6 +356,7 @@ function editSession(row) {
   const minutes = (s) => String(Math.round(s / 60 * 10) / 10);
   formDialog("Edit session", [
     ["task", "Task", row.task],
+    ["subject", "Subject", "", subjectOptions(row.subject)],
     ["category", "Category", "", categoryOptions(row.category)],
     ["start", "Started (DD.MM.YYYY HH:MM)", dateTimeText(row.start)],
     ["end", "Ended (DD.MM.YYYY HH:MM)", dateTimeText(row.end)],
@@ -365,7 +382,7 @@ function editSession(row) {
     if (problems.length) return problems;
     const shift = start - row.start;
     Object.assign(row, {
-      task: v.task.trim(), category: v.category, start, end, status: v.status, notes: v.notes,
+      task: v.task.trim(), subject: v.subject, category: v.category, start, end, status: v.status, notes: v.notes,
       actual: v.actual === minutes(row.actual) ? row.actual : actual,
       break_seconds: v.break_seconds === minutes(row.break_seconds) ? row.break_seconds : breakSeconds,
       quality: v.quality === "Unrated" ? null : Number(v.quality),
@@ -648,13 +665,14 @@ function drawTimeline(box, days, windows, blocks, plans) {
     }
     for (const { row, top, bottom, paused, marks } of sessions.values()) {
       const cat = categoryRow(row.category);
+      const tags = [subjectName(row.subject), cat.name].filter(Boolean).join(" · ");
       const span = `${hhmm(row.start)}–${hhmm(row.end)}`;
       const detail = `${span} · ${focusText(row.actual)}${paused ? ` · paused ${focusText(paused)}` : ""}`;
       addEvent(top, bottom, 44, (left, w, displayTop, height) => {
-        parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(row.task || "Untitled focus")} · ${detail} · ${esc(cat.name)}"
+        parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(row.task || "Untitled focus")} · ${detail} · ${esc(tags)}"
           style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;background:${esc(cat.color)}">
           <div class="block-heading"><div class="t">${esc(row.task || "Untitled focus")}</div>
-          <div class="block-category">${esc(cat.name)}</div></div><div class="l">${detail}</div></div>`);
+          <div class="block-category">${esc(tags)}</div></div><div class="l">${detail}</div></div>`);
         for (const [a, b] of marks) {
           parts.push(`<div class="pause-mark" style="left:${left}px;top:${a}px;height:${b - a}px;background:${shade(cat.color)}"></div>`);
         }
@@ -708,7 +726,7 @@ function drawTimeline(box, days, windows, blocks, plans) {
 
 // ---------- insights ----------
 
-function insightsView() {
+function insightsView(target) {
   const rows = data().sessions;
   const totals = dailyTotals(rows);
   const day = today();
@@ -741,7 +759,7 @@ function insightsView() {
     parts.push(metric(label, results.length ? results.slice(0, 4).map(([n, score, count]) => `${esc(n)} ${score.toFixed(1)} (${count} sessions)`).join(" · ")
       : "Rate at least 3 sessions per group in History to see this."));
   }
-  main.innerHTML = `<h1>Productivity insights</h1>${parts.join("")}`;
+  target.innerHTML = `<h2>Productivity insights</h2>${parts.join("")}`;
 }
 
 // ---------- data ----------
@@ -756,7 +774,7 @@ function download(name, text, type) {
 
 function exportCsv() {
   const names = Object.fromEntries(data().categories.map((c) => [c.id, c.name]));
-  const fields = ["id", "task", "category", "category_id", "start", "end", "planned", "actual", "extensions",
+  const fields = ["id", "task", "subject", "subject_id", "category", "category_id", "start", "end", "planned", "actual", "extensions",
     "break_seconds", "break_status", "pauses", "breaks", "status", "notes", "quality", "plan"];
   const cell = (value) => {
     let text = String(value ?? "");
@@ -764,7 +782,7 @@ function exportCsv() {
     return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
   };
   const lines = data().sessions.map((r) => fields.map((f) => cell({
-    ...r, category: names[r.category] ?? "", category_id: r.category,
+    ...r, subject: subjectName(r.subject), subject_id: r.subject, category: names[r.category] ?? "", category_id: r.category,
     start: new Date(r.start * 1000).toISOString(), end: new Date(r.end * 1000).toISOString(),
     pauses: JSON.stringify(r.pauses), breaks: JSON.stringify(r.breaks ?? []),
   }[f])).join(","));
@@ -772,8 +790,8 @@ function exportCsv() {
   setNotice("Sessions saved as a spreadsheet.");
 }
 
-function dataView() {
-  main.innerHTML = `<h1>Data</h1>
+function dataView(target) {
+  target.innerHTML = `<h2>Data</h2>
     <div class="card"><div class="grow"><div class="title">Session spreadsheet</div><div class="muted">CSV file of every focus session</div></div>
       <button class="btn" id="csv">Export sessions</button></div>
     <div class="card"><div class="grow"><div class="title">Backup</div><div class="muted">Sessions, schedule and settings in one file</div></div>
@@ -786,20 +804,22 @@ function dataView() {
       <div class="grow"><span class="swatch" style="background:${esc(c.color)}"></span><b>${esc(c.name)}</b></div>
       <button class="btn icon" data-cat-edit="${esc(c.id)}" title="Edit category" aria-label="Edit category">✏️</button>
       <button class="btn icon" data-cat-delete="${esc(c.id)}" title="Delete category" aria-label="Delete category">🗑️</button></div>`).join("")}</div>`;
-  main.querySelector("#csv").onclick = exportCsv;
-  main.querySelector("#backup").onclick = () => {
+  target.querySelector("#csv").onclick = exportCsv;
+  target.querySelector("#backup").onclick = () => {
     download(`pomodoro-backup-${today()}.json`, JSON.stringify(data(), null, 1), "application/json");
     setNotice("Backup saved.");
   };
-  const file = main.querySelector("#file");
-  main.querySelector("#restore").onclick = () => {
+  const file = target.querySelector("#file");
+  target.querySelector("#restore").onclick = () => {
     if (timer.state.phase !== "idle") return setNotice("Finish the current focus and break before restoring a backup.");
     file.click();
   };
   file.onchange = async () => {
     try {
       const replacement = normalize(JSON.parse(await file.files[0].text()));
-      if (!Array.isArray(replacement.sessions) || !Array.isArray(replacement.categories)) throw new Error("This is not an Adaptive Pomodoro backup.");
+      if (!Array.isArray(replacement.sessions) || !Array.isArray(replacement.categories) || !Array.isArray(replacement.subjects)) {
+        throw new Error("This is not an Adaptive Pomodoro backup.");
+      }
       if (!confirm(`Replace the data on this device (${data().sessions.length} sessions) with this backup (${replacement.sessions.length} sessions)?`)) return;
       localStorage.setItem(`${KEY}-before-restore`, JSON.stringify(data()));
       timer.data = replacement;
@@ -810,13 +830,39 @@ function dataView() {
       setNotice(`Restore failed: ${error.message}`);
     }
   };
-  main.querySelector("#add-cat").onclick = () => editCategory();
-  main.querySelector("#cats").onclick = (e) => {
+  target.querySelector("#add-cat").onclick = () => editCategory();
+  target.querySelector("#cats").onclick = (e) => {
     const edit = e.target.closest("[data-cat-edit]")?.dataset.catEdit;
     if (edit) editCategory(data().categories.find((c) => c.id === edit));
     const remove = e.target.closest("[data-cat-delete]")?.dataset.catDelete;
     if (remove) deleteCategory(data().categories.find((c) => c.id === remove));
   };
+}
+
+function subjectsView(target) {
+  target.innerHTML = `<div class="row"><h2>Subjects</h2><span class="spacer"></span>
+    <button class="btn" id="add-subject">Add subject</button></div>
+    <div id="subjects">${data().subjects.map(({ id, name }) => `<div class="card">
+      <div class="grow">${esc(name)}</div>
+      <button class="btn" data-subject-edit="${esc(id)}" aria-label="Edit ${esc(name)}">Edit</button></div>`).join("")
+      || '<p class="muted">Add a subject to select it on the Timer page.</p>'}</div>`;
+  target.querySelector("#add-subject").onclick = () => editSubject();
+  target.querySelector("#subjects").onclick = (event) => {
+    const id = event.target.closest("[data-subject-edit]")?.dataset.subjectEdit;
+    if (id) editSubject(data().subjects.find((subject) => subject.id === id));
+  };
+}
+
+function editSubject(subject) {
+  formDialog(subject ? "Edit subject" : "Add subject", [["name", "Name", subject?.name ?? ""]], (values) => {
+    const name = values.name.trim();
+    if (!name || name.length > 80) return ["Name: enter 1 to 80 characters."];
+    if (name.toLowerCase() === "no subject" || data().subjects.some((item) =>
+      item !== subject && item.name.toLowerCase() === name.toLowerCase())) return ["Name: choose a different subject name."];
+    if (subject) subject.name = name;
+    else data().subjects.push({ id: uid(), name });
+    return [];
+  });
 }
 
 function editCategory(row) {
@@ -853,21 +899,11 @@ function deleteCategory(row) {
 // ---------- settings ----------
 
 const HINTS = {
-  earned_breaks: "Focus counts up until you pause, end it, or take an earned break. Turn off to use fixed timers.",
   short_work: "Minutes of focus that earn the short break on the right. Shorter focus earns a share.",
   long_work: "Minutes of focus that earn the long break on the right. Shorter focus earns a share.",
-  focus: "Fixed timer only. Minutes and seconds, such as 20:00.",
-  short: "Fixed timer only. Minutes and seconds, such as 5:00.",
-  long: "Fixed timer only. Minutes and seconds, such as 15:00.",
-  cycle: "Fixed timer only. Completed focus sessions that earn a long break.",
   countdown: "Seconds between pressing Start and the timer beginning. 0 starts right away.",
   auto_break: "Starts a break as soon as focus ends. With the stopwatch, END FOCUS starts your earned short break.",
-  auto_focus: "Starts the next focus session when a break runs out or is skipped.",
-  mandatory: "Turns off skipping and shortening breaks.",
-  skip: "Lets you go straight to focus without the break.",
-  shorten: "Lets you take one minute off a running break.",
-  extend: "Shows a button that adds one minute to a running break.",
-  extend_focus: "Shows a button that adds five minutes to a fixed focus timer.",
+  auto_focus: "Starts the next focus session when your earned break runs out.",
   start_sound: "Plays when focus or a break begins. Picking one plays it.",
   end_sound: "Plays when a timer ends and waits for you. Picking one plays it.",
   beeps: "How many times the sound repeats. Picking a number plays it.",
@@ -885,7 +921,6 @@ const HINTS = {
 
 function settingsView() {
   const s = settings();
-  const mmss = (v) => `${Math.floor(v / 60)}:${pad(v % 60)}`;
   const toggle = (key, title) => row(key, title, `<input type="checkbox" class="switch" name="${key}" ${s[key] ? "checked" : ""}>`);
   const number = (key, title, value = s[key]) => row(key, title, `<input class="field small" name="${key}" value="${esc(value)}">`);
   const choice = (key, title, options) => row(key, title, `<select class="field" name="${key}">${options.map((o) =>
@@ -894,15 +929,11 @@ function settingsView() {
     return `<div class="setting" title="${esc(HINTS[key] ?? "")}"><div class="what"><b>${title}</b></div><div class="control">${control}</div></div>`;
   }
   const earn = (kind, title) => `<div class="setting" title="${esc(HINTS[`${kind}_work`])}"><div class="what"><b>${title}</b></div>
-    <div class="control">For every <input class="field small" name="${kind}_work" value="${s[`${kind}_work`]}"> min focus, allow
-    <input class="field small" name="${kind}_earn" value="${s[`${kind}_earn`]}"> min break</div></div>`;
+    <div class="control">For every <input class="field small" name="${kind}_work" aria-label="Focus minutes for ${kind} break" value="${s[`${kind}_work`]}"> min focus, allow
+    <input class="field small" name="${kind}_earn" aria-label="Earned ${kind} break minutes" value="${s[`${kind}_earn`]}"> min break</div></div>`;
   const sections = {
-    Timer: toggle("earned_breaks", "Stopwatch with earned breaks") + earn("short", "Short break earned") + earn("long", "Long break earned")
-      + number("focus", "Focus length", mmss(s.focus)) + number("short", "Short break", mmss(s.short)) + number("long", "Long break", mmss(s.long))
-      + number("cycle", "Focus sessions before a long break") + number("countdown", "Countdown before starting (seconds)"),
-    "Start & breaks": toggle("auto_break", "Start the break after focus") + toggle("auto_focus", "Start the next focus session after a break")
-      + toggle("mandatory", "Require the full break") + toggle("skip", "Allow skipping breaks") + toggle("shorten", "Allow shortening a break by one minute")
-      + toggle("extend", "Allow adding one minute to a break") + toggle("extend_focus", "Allow adding five minutes to focus"),
+    Timer: earn("short", "Short break earned") + earn("long", "Long break earned") + number("countdown", "Countdown before starting (seconds)"),
+    "Start & breaks": toggle("auto_break", "Start the break after focus") + toggle("auto_focus", "Start the next focus session after a break"),
     Alerts: choice("start_sound", "Start sound", ALERT_TONES) + choice("end_sound", "End sound", ALERT_TONES)
       + choice("beeps", "Beeps per alert", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) + choice("beep_speed", "Beep speed", BEEP_SPEEDS)
       + row("volume", "Sound volume", `<input type="range" name="volume" min="0" max="100" value="${s.volume}"><span id="vol">${s.volume}%</span>`)
@@ -912,19 +943,34 @@ function settingsView() {
     Goals: number("daily", "Daily streak goal (hours:minutes)", `${Math.floor(s.daily / 60)}:${pad(s.daily % 60)}`)
       + number("weekly", "Weekly focus goal (minutes)") + number("reminder", "Daily goal reminder (hour)"),
   };
+  const tools = { Subjects: subjectsView, Insights: insightsView, Data: dataView };
   main.innerHTML = `<h1>Settings</h1><div class="settings">
-    <nav class="sections">${Object.keys(sections).map((n) => `<button data-section="${n}" class="${n === ui.section ? "on" : ""}">${n}</button>`).join("")}</nav>
+    <nav class="sections" aria-label="Settings">${[...Object.keys(sections), ...Object.keys(tools)].map((n) =>
+      `<button data-section="${n}">${n}</button>`).join("")}</nav>
     <form id="settings-form"><div class="errors" id="errors" style="color:#ffb4a8"></div>
-      ${Object.entries(sections).map(([n, html]) => `<div data-page-section="${n}" ${n === ui.section ? "" : "hidden"}><h2>${n}</h2>${html}</div>`).join("")}
-      <div class="footer-save"><button class="btn primary" type="submit">Save settings</button></div></form></div>`;
+      ${Object.entries(sections).map(([n, html]) => `<div data-page-section="${n}" hidden><h2>${n}</h2>${html}</div>`).join("")}
+      <div class="footer-save"><button class="btn primary" type="submit">Save settings</button></div>
+    </form><div id="settings-tool" hidden></div></div>`;
   const form = main.querySelector("#settings-form");
+  const toolPanel = main.querySelector("#settings-tool");
+  function showSection(name) {
+    ui.section = name;
+    main.querySelectorAll("[data-section]").forEach((b) => {
+      const current = b.dataset.section === name;
+      b.classList.toggle("on", current);
+      b.setAttribute("aria-current", current ? "true" : "false");
+    });
+    main.querySelectorAll("[data-page-section]").forEach((p) => { p.hidden = p.dataset.pageSection !== name; });
+    const tool = tools[name];
+    form.hidden = Boolean(tool);
+    toolPanel.hidden = !tool;
+    if (tool) tool(toolPanel);
+  }
   main.querySelector(".sections").onclick = (e) => {
     const name = e.target.closest("[data-section]")?.dataset.section;
-    if (!name) return;
-    ui.section = name;
-    main.querySelectorAll("[data-section]").forEach((b) => b.classList.toggle("on", b.dataset.section === name));
-    main.querySelectorAll("[data-page-section]").forEach((p) => { p.hidden = p.dataset.pageSection !== name; });
+    if (name) showSection(name);
   };
+  showSection(ui.section);
   let lastSound = s.end_sound;
   const listen = () => {
     const volume = Number(form.volume.value);
@@ -943,31 +989,23 @@ function settingsView() {
     timer.save();
     applyTheme();
   };
-  const syncBreaks = () => { form.skip.disabled = form.shorten.disabled = form.mandatory.checked; };
-  form.mandatory.onchange = syncBreaks;
-  syncBreaks();
   form.onsubmit = (event) => {
     event.preventDefault();
     const proposed = {};
     const problems = [];
-    for (const key of ["earned_breaks", "auto_break", "auto_focus", "mandatory", "skip", "shorten", "extend",
-      "extend_focus", "silent", "notifications", "keep_awake"]) proposed[key] = form[key].checked;
+    for (const key of ["auto_break", "auto_focus", "silent", "notifications", "keep_awake"]) proposed[key] = form[key].checked;
     for (const key of ["start_sound", "end_sound", "beep_speed", "theme"]) proposed[key] = form[key].value;
-    const whole = { cycle: [1, 99], countdown: [0, 3600], warning: [0, 3600], weekly: [1, 10080], reminder: [0, 23],
+    const whole = { countdown: [0, 3600], warning: [0, 3600], weekly: [1, 10080], reminder: [0, 23],
       short_work: [1, 600], short_earn: [1, 600], long_work: [1, 600], long_earn: [1, 600], beeps: [1, 10], volume: [0, 100] };
     for (const [key, [low, high]] of Object.entries(whole)) {
       const value = Number(form[key].value);
       if (!Number.isInteger(value) || value < low || value > high) problems.push(`${key.replace("_", " ")}: enter a whole number from ${low} to ${high}.`);
       proposed[key] = value;
     }
-    for (const key of ["focus", "short", "long", "daily"]) {
-      const match = /^(\d+):(\d{2})$/.exec(form[key].value.trim());
-      const value = match && Number(match[2]) < 60 ? Number(match[1]) * 60 + Number(match[2]) : NaN;
-      if (!(value >= 1 && value <= (key === "daily" ? 1440 : 359999))) {
-        problems.push(key === "daily" ? "Daily streak goal: enter hours:minutes, such as 1:30." : `${key}: enter minutes:seconds, such as 20:00.`);
-      }
-      proposed[key] = value;
-    }
+    const goal = /^(\d+):(\d{2})$/.exec(form.daily.value.trim());
+    proposed.daily = goal && Number(goal[2]) < 60 ? Number(goal[1]) * 60 + Number(goal[2]) : NaN;
+    if (!(proposed.daily >= 1 && proposed.daily <= 1440))
+      problems.push("Daily streak goal: enter hours:minutes, such as 1:30.");
     if (problems.length) {
       main.querySelector("#errors").innerHTML = problems.map(esc).join("<br>");
       return;

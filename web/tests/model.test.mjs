@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { addDays, dailyTotals, dayBlocks, dayWindow, isoDate, occurrences, streaks } from "../analysis.js";
+import { addDays, clock, dailyTotals, dayBlocks, dayWindow, isoDate, occurrences, streaks } from "../analysis.js";
 import { normalize, Timer } from "../model.js";
 
 function setup(raw = {}) {
@@ -59,12 +59,31 @@ test("editing a running focus title persists it without losing its scheduled blo
   const env = setup();
   env.timer.command("START FOCUS", { plan: "scheduled-block", duration: 1500 });
   env.advance(60);
-  env.timer.setFocusDetails({ task: "  Important work  ", category: "0" });
+  env.timer.setFocusDetails({ task: "  Important work  ", subject: "algebra", category: "0" });
   env.reopen();
   assert.equal(env.timer.state.details.task, "Important work");
   env.timer.command("END FOCUS");
-  assert.deepEqual(env.timer.data.sessions.map(({ task, category, plan, actual }) => [task, category, plan, actual]),
-    [["Important work", "0", "scheduled-block", 60]]);
+  assert.deepEqual(env.timer.data.sessions.map(({ task, subject, category, plan, actual }) => [task, subject, category, plan, actual]),
+    [["Important work", "algebra", "0", "scheduled-block", 60]]);
+});
+
+test("legacy fixed mode becomes an earned-break stopwatch, including already running focus", () => {
+  const env = setup();
+  Object.assign(env.timer.settings, { earned_breaks: false, focus: 60 });
+  env.timer.command("START FOCUS", { task: "Keep going" });
+  env.advance(30);
+  env.reopen();
+  env.advance(90);
+  assert.equal(env.timer.settings.earned_breaks, true);
+  assert.equal(env.timer.state.phase, "running");
+  assert.equal(env.timer.elapsed(), 120);
+  assert.equal(env.timer.earnedSeconds("short"), 24);
+  assert.equal(env.timer.data.sessions.length, 0);
+});
+
+test("the stopwatch adds hours only after reaching an hour", () => {
+  assert.deepEqual([0, 3599, 3600, 3660, 43200 + 184].map(clock),
+    ["00:00", "59:59", "1h 00:00", "1h 01:00", "12h 03:04"]);
 });
 
 test("a title entered during a break applies to the next automatically started focus", () => {

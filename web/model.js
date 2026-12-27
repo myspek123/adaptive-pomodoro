@@ -44,6 +44,7 @@ export function breakRatio(settings, kind) {
 function focusMetadata(details) {
   return {
     task: typeof details?.task === "string" ? details.task.trim() : "",
+    subject: typeof details?.subject === "string" ? details.subject : "",
     category: typeof details?.category === "string" ? details.category : "",
   };
 }
@@ -53,15 +54,18 @@ export function normalize(raw) {
   data.version ??= 1;
   if (data.version !== 1) throw new Error("This data needs a newer app version.");
   const previous = data.settings ?? {};
-  data.settings = { ...DEFAULTS, ...previous, ...alertPreferences(previous), ...breakPreferences(previous) };
+  data.settings = { ...DEFAULTS, ...previous, ...alertPreferences(previous), ...breakPreferences(previous), earned_breaks: true };
   for (const key of ["sound", "short_ratio", "long_ratio"]) delete data.settings[key];
   data.categories ??= CATEGORIES.map((name, i) => ({ id: String(i), name, color: COLORS[i] }));
-  for (const field of ["sessions", "plans", "rests"]) data[field] ??= [];
+  for (const field of ["sessions", "plans", "rests", "subjects"]) data[field] ??= [];
   data.count ??= 0;
   data.credit ??= 0;
   data.presets ??= {};
   data.reminder_day ??= "";
   data.timer ??= { phase: "idle" };
+  if (data.timer.kind === "focus" && data.timer.config?.earned_breaks === false) {
+    data.timer.config.earned_breaks = true;
+  }
   data.focus_draft = focusMetadata(data.focus_draft ?? data.timer.details);
   return data;
 }
@@ -150,7 +154,7 @@ export class Timer {
       if (s.phase === "running") actual += Math.max(0, now - s.resumed);
       else if (s.pauses.length && s.pauses.at(-1)[1] === null) s.pauses.at(-1)[1] = now;
       const row = { id: s.id, start: s.start, end: now, actual, planned: s.planned, break_seconds: 0,
-        break_status: "pending", pauses: s.pauses, status, task: "", category: "", notes: "",
+        break_status: "pending", pauses: s.pauses, status, task: "", subject: "", category: "", notes: "",
         quality: null, plan: "", extensions: s.extensions ?? 0, ...s.details };
       this.data.sessions.push(row);
       if (s.config.earned_breaks) {
@@ -231,7 +235,8 @@ export class Timer {
     } else if (action === "START FOCUS" && phase === "idle") {
       this.queue("focus", now, details, null, true);
     } else if (action === "START BREAK" && phase === "ready" && kind !== "focus") {
-      this.queue(kind, now, {}, s.parent, true);
+      if (s.config?.earned_breaks === false) this.begin(now);
+      else this.queue(kind, now, {}, s.parent, true);
     } else if (action === "PAUSE" && phase === "running" && kind === "focus") {
       s.accrued += Math.max(0, now - s.resumed);
       Object.assign(s, { phase: "paused", left: Math.max(0, s.deadline - now) });

@@ -161,7 +161,9 @@ export function focusText(seconds) {
 export function clock(seconds) {
   seconds = Math.max(0, Math.floor(seconds));
   const minutes = Math.floor(seconds / 60);
-  return `${pad(minutes)}:${pad(seconds % 60)}`;
+  const hours = Math.floor(minutes / 60);
+  const time = `${pad(minutes % 60)}:${pad(seconds % 60)}`;
+  return hours ? `${hours}h ${time}` : time;
 }
 
 export function hhmm(timestamp) {

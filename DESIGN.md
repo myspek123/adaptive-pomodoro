@@ -11,3 +11,5 @@ Settings uses a section list and aligned rows with standard desktop controls. Ex
 The web shortcut icon uses a lime stopwatch with an upward arrow on Midnight navy. The mark fits inside the Android icon safe area and is shared by the browser tab and installed web shortcuts.
 
 Web navigation uses a compact desktop tab bar and a collapsible screen menu on phones. Calendar puts the date between navigation arrows, groups the views, and compresses empty time without labeling it. Focus blocks retain their time ranges and labels.
+
+The web app's main screens are Timer, Calendar, History, and Settings. Settings contains Subjects, Insights, and Data. The Timer shows Subject above Category and uses hours only once the clock reaches an hour.

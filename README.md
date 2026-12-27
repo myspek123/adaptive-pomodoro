@@ -51,8 +51,11 @@ Run `python -m unittest -v` from the app folder. Run `python app.py --smoke --da
 
 ## Web version (stage 1, 27.12.2026)
 
-The `web` folder is the same app as a web page, for phone and PC. Stage 1 saves on the device in the browser. Stage 2 will sync through one Google Sheet. The saved data format is the desktop format, so backups move both ways.
+The `web` folder is the browser app for phone and PC. Stage 1 saves on the device in the browser. Stage 2 will sync through one Google Sheet. The web app can read existing desktop backups. Use a web backup to preserve the subject list when moving to another browser.
 
+- Main screens: **Timer**, **Calendar**, **History**, and **Settings**. Subjects, Insights, and Data are under Settings.
+- Add or rename subjects under **Settings → Subjects**. Your Timer selection is saved with each session and can be changed afterward in History.
+- Focus uses the count-up stopwatch. Set short and long break earnings under **Settings → Timer**.
 - Online: https://myspek123.github.io/adaptive-pomodoro/web/ (GitHub Pages, deploys from the main branch on every push).
 - Start on this PC: double-click `Start web version.cmd`, or open http://127.0.0.1:8791/ while it runs.
 - Tests: `node --test tests/model.test.mjs` (timer rules) and `node tests/browser-check.mjs http://127.0.0.1:8791/ <screenshot folder>` (clicks every screen in headless Chrome).
