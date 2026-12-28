@@ -543,7 +543,50 @@ function clockOf(minutes) {
   return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
 }
 
-function editPlan(plan, when) {
+function deletePlan(plan, day) {
+  // Like Google Calendar: a repeating block asks how much to delete.
+  const remove = () => data().plans.splice(data().plans.indexOf(plan), 1);
+  const finish = (message) => { timer.save(); dialog.close(); setNotice(message); render(); };
+  if (plan.repeat === "Once" || !day) {
+    if (!confirm("Delete this work block?")) return;
+    remove();
+    return finish("Work block deleted.");
+  }
+  dialog.innerHTML = `<form method="dialog">
+    <div class="row"><h2>Delete repeating work block</h2><span class="spacer"></span>
+      <button class="btn icon" value="cancel" title="Close" aria-label="Close">✕</button></div>
+    <div class="delete-choices">
+      <button class="btn" value="one">This one only</button>
+      <button class="btn" value="after">This and all after</button>
+      <button class="btn" value="all">All of them</button>
+    </div></form>`;
+  dialog.querySelector("form").addEventListener("submit", (event) => {
+    const choice = event.submitter?.value;
+    if (!["one", "after", "all"].includes(choice)) return;
+    event.preventDefault();
+    const first = plan.when.split(" ")[0];
+    if (choice === "one") {
+      plan.skip = [...new Set([...(plan.skip ?? []), day])];
+      return finish(`Work block on ${fullDate(day)} deleted.`);
+    }
+    if (choice === "after" && day > first) {
+      plan.until = addDays(day, -1);
+      return finish(`Work blocks from ${fullDate(day)} on deleted.`);
+    }
+    remove();
+    finish("All repeats of this work block deleted.");
+  });
+  if (!dialog.open) dialog.showModal();
+}
+
+function openPlan(key) {
+  // key is "<plan id>/<day>" for the occurrence that was clicked.
+  const [id, day] = key.split("/");
+  const plan = data().plans.find((p) => p.id === id);
+  if (plan) editPlan(plan, null, day);
+}
+
+function editPlan(plan, when, occurrenceDay) {
   const existing = Boolean(plan);
   plan ??= { when: when ?? `${ui.day} 09:00`, task: "", subject: "", category: "", duration: 3600, repeat: "Once" };
   const [day, time] = plan.when.split(" ");
@@ -620,8 +663,8 @@ function editPlan(plan, when) {
     if (choice === "cancel" || !choice) return;
     event.preventDefault();
     if (choice === "delete") {
-      if (!confirm("Delete this work block and its repeats?")) return;
-      data().plans.splice(data().plans.indexOf(plan), 1);
+      deletePlan(plan, occurrenceDay);
+      return;
     } else {
       const problems = [];
       const from = minutesOf(form.start.value);
@@ -760,8 +803,8 @@ function monthView() {
   document.getElementById("cal-body").addEventListener("click", (e) => {
     const day = e.target.closest("[data-day]")?.dataset.day;
     if (day) openDay(day);
-    const planId = e.target.closest("[data-plan-edit]")?.dataset.planEdit;
-    if (planId) editPlan(data().plans.find((p) => p.id === planId));
+    const planKey = e.target.closest("[data-plan-edit]")?.dataset.planEdit;
+    if (planKey) openPlan(planKey);
     const start = e.target.closest("[data-plan-start]")?.dataset.planStart;
     if (start) startPlan(upcoming.find((p) => p.key === start));
   });
@@ -776,7 +819,7 @@ function planCard(plan) {
     <div class="title">${esc(plan.task || "Work block")}</div>
     <div><span class="swatch" style="background:${esc(cat.color)}"></span>${fullDate(localDay(plan.start))} ${hhmm(plan.start)} · ${focusText(plan.duration)} · ${esc(cat.name)} · ${status}</div></div>
     ${plan.done ? "" : `<button class="btn" data-plan-start="${esc(plan.key)}">START WORK</button>`}
-    <button class="btn icon" data-plan-edit="${esc(plan.id)}" title="${plan.repeat === "Once" ? "Edit" : "Edit series"}" aria-label="Edit">✏️</button></div>`;
+    <button class="btn icon" data-plan-edit="${esc(plan.key)}" title="${plan.repeat === "Once" ? "Edit" : "Edit series"}" aria-label="Edit">✏️</button></div>`;
 }
 
 function startPlan(plan) {
@@ -872,7 +915,7 @@ function drawTimeline(box, days, windows, blocks, plans) {
       const top = yOf(plan.start - begin);
       const bottom = yOf(plan.start + plan.duration - begin);
       addEvent(top, bottom, 26, (left, w, top, height) =>
-        parts.push(`<div class="plan-block" data-plan-edit="${esc(plan.id)}" title="Planned · ${esc(plan.task || "Work block")} · ${hhmm(plan.start)}"
+        parts.push(`<div class="plan-block" data-plan-edit="${esc(plan.key)}" title="Planned · ${esc(plan.task || "Work block")} · ${hhmm(plan.start)}"
         style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;border-color:${esc(cat.color)};color:${esc(cat.color)}">Planned · ${esc(plan.task || "Work block")}</div>`));
     }
     const sessions = new Map();
@@ -944,8 +987,8 @@ function drawTimeline(box, days, windows, blocks, plans) {
   box.onclick = (e) => {
     const edit = e.target.closest("[data-edit]")?.dataset.edit;
     if (edit) return editSession(data().sessions.find((r) => r.id === edit));
-    const planId = e.target.closest("[data-plan-edit]")?.dataset.planEdit;
-    if (planId) return editPlan(data().plans.find((p) => p.id === planId));
+    const planKey = e.target.closest("[data-plan-edit]")?.dataset.planEdit;
+    if (planKey) return openPlan(planKey);
     const day = e.target.closest("[data-day]")?.dataset.day;
     if (day) return openDay(day);
     const rect = box.getBoundingClientRect();

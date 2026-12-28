@@ -129,6 +129,8 @@ export function occurrences(data, first, last) {
       if (delta < 0) continue;
       const weekday = (parseDay(day).getDay() + 6) % 7;
       if (!repeatsOn(plan, delta, weekday)) continue;
+      // Single days removed from a series, and a series cut short.
+      if (plan.skip?.includes(day) || (plan.until && day > plan.until)) continue;
       const start = parseDay(day);
       start.setHours(hh, mm);
       const key = `${plan.id}/${day}`;

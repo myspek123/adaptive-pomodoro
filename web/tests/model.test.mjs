@@ -188,6 +188,13 @@ test("plans repeat on weekends, every 2 days or picked days", () => {
   assert.deepEqual(dates(plan("Weekly")), ["21"]);
 });
 
+test("a repeating plan can drop single days or stop after a day", () => {
+  const data = { sessions: [], plans: [{ id: "p", when: "2026-12-21 09:00", repeat: "Daily", duration: 3600,
+    skip: ["2026-12-23"], until: "2026-12-25" }] };
+  const days = occurrences(data, "2026-12-21", addDays("2026-12-21", 6)).map((p) => isoDate(new Date(p.start * 1000)).slice(8));
+  assert.deepEqual(days, ["21", "22", "24", "25"]);
+});
+
 test("weekday plans repeat Monday to Friday", () => {
   const data = { sessions: [], plans: [{ id: "p", when: "2026-12-21 09:00", repeat: "Weekdays", duration: 1200 }] };
   const days = occurrences(data, "2026-12-21", addDays("2026-12-21", 6)).map((p) => isoDate(new Date(p.start * 1000)));

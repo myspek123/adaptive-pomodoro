@@ -287,6 +287,20 @@ await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 4, y: 400, bu
 await sleep(200);
 check(await run(`!document.querySelector("dialog").open &&getComputedStyle(document.documentElement).overflow !== "hidden"`),
   "clicking outside a pop-up closes it and the page scrolls again");
+{
+  // Deleting single repeats, like Google Calendar.
+  const count = () => run(`document.querySelectorAll('[data-plan-edit^="p1/"]').length`);
+  const before = await count();
+  await run(`document.querySelectorAll('[data-plan-edit^="p1/"]')[1].click()`);
+  await run(`document.querySelector('dialog button[value="delete"]').click()`);
+  check(await run(`[...document.querySelectorAll("dialog .delete-choices button")].map((b) => b.textContent).join(",")`)
+    === "This one only,This and all after,All of them", "deleting a repeating block asks how much to delete");
+  await run(`document.querySelector('dialog button[value="one"]').click()`);
+  check(await count() === before - 1 && await run(`pomodoro.timer.data.plans.some((p) => p.id === "p1")`), "This one only removes just that day");
+  await run(`document.querySelectorAll('[data-plan-edit^="p1/"]')[1].click(); document.querySelector('dialog button[value="delete"]').click();
+    document.querySelector('dialog button[value="after"]').click();`);
+  check(await count() === 1, "This and all after keeps only the earlier repeats");
+}
 await run(`document.querySelector('[data-span="Day"]').click(); document.querySelector('[data-page="Timer"]').click();
   document.querySelector('[data-page="Calendar"]').click();`);
 check(await run(`document.querySelector('[data-span="Month"]').getAttribute("aria-pressed")`) === "true", "Calendar always opens on Month");
