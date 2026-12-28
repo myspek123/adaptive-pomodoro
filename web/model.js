@@ -252,8 +252,7 @@ export class Timer {
           return;
         }
         this.save();
-        this.notify(`${label} over. Work continues.`, { ...s.config, silent: true });
-        this.sound("start", s.config);
+        this.notify(`${label} over. Work continues.`, s.config);
       } else if (!s.brk.warned && s.brk.deadline - now <= s.config.warning) {
         s.brk.warned = true;
         this.save();
@@ -299,12 +298,10 @@ export class Timer {
       if (kind !== "focus" || !["running", "paused"].includes(phase) || this.earnedSeconds(target, now) < 1) return false;
       this.startBreak(target, now);
       this.save();
-      this.sound("start", cfg);
       return true;
     } else if (action === "END BREAK" && kind === "focus" && phase === "break") {
       this.endBreak(now);
       this.save();
-      this.sound("start", cfg);
       return true;
     } else if (action === "START FOCUS" && phase === "idle") {
       if (this.data.credit_until && now > this.data.credit_until) this.data.credit = 0;

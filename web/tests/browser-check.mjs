@@ -175,6 +175,10 @@ await run(`document.querySelector('[data-section="Timer"]').click()`);
 check(await run(`!document.querySelector('[name="earned_breaks"], [name="focus"], [name="short"], [name="long"]')
   && document.querySelector('[name="short_work"]') && document.querySelector('[name="long_work"]') != null`),
   "Timer settings contain earned break ratios without fixed controls");
+await run(`document.querySelector('[data-section="Alerts"]').click()`);
+check(await run(`!document.querySelector('[name="start_sound"]') && document.querySelector('[data-page-section="Alerts"]').textContent.includes("Break over sound")
+  && document.querySelector('[data-page-section="Alerts"]').textContent.includes("Keep screen on during breaks")`),
+  "Alerts has no Start sound and says the settings are about breaks");
 for (const [section, heading] of [["Insights", "Productivity insights"], ["Data", "Data"]]) {
   await run(`document.querySelector('[data-section="${section}"]').click()`);
   check(await run(`document.querySelector("#settings-tool h2").textContent === "${heading}"

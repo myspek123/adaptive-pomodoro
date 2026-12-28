@@ -70,7 +70,8 @@ function notify(message, config) {
 }
 
 function sound(event, config) {
-  if (!config.silent && config.volume) {
+  // Only the end of a break makes a sound.
+  if (event === "end" && !config.silent && config.volume) {
     playAlert(alertPreferences(config)[`${event}_sound`], config.volume, config.beeps ?? 3, config.beep_speed ?? "Quick");
   }
 }
@@ -346,7 +347,8 @@ function paintTimer() {
 
 let wakeLock = null;
 async function keepAwake() {
-  const wanted = settings().keep_awake && timer.state.phase !== "idle" && "wakeLock" in navigator;
+  const onBreak = timer.state.phase === "break" || ["short", "long"].includes(timer.state.kind);
+  const wanted = settings().keep_awake && onBreak && timer.state.phase !== "idle" && "wakeLock" in navigator;
   try {
     if (wanted && !wakeLock && document.visibilityState === "visible") {
       wakeLock = await navigator.wakeLock.request("screen");
@@ -1219,15 +1221,14 @@ const HINTS = {
   short_work: "Minutes of work that earn the short break on the right. Shorter work earns a share.",
   long_work: "Minutes of work that earn the long break on the right. Shorter work earns a share.",
   countdown: "Seconds between pressing Start and the timer beginning. 0 starts right away.",
-  start_sound: "Plays when work or a break begins. Picking one plays it.",
-  end_sound: "Plays when a timer ends and waits for you. Picking one plays it.",
+  end_sound: "Plays when a break ends. Picking one plays it.",
   beeps: "How many times the sound repeats. Picking a number plays it.",
   beep_speed: "Time between beeps. Picking a speed plays it.",
   volume: "Release the slider to hear the selected sound. 0% is silent.",
-  silent: "Mutes timer sounds. Picking a sound here still plays it.",
-  notifications: "Shows a phone or Windows message when time runs out while the app is in the background.",
-  keep_awake: "Keeps the screen on while a timer runs, so the alert can play. Uses more battery.",
-  warning: "Seconds before a timer ends to send a warning. 0 turns it off.",
+  silent: "Mutes the break over sound. Picking a sound here still plays it.",
+  notifications: "Shows a phone or Windows message when a break ends while the app is in the background, and the daily goal reminder.",
+  keep_awake: "Keeps the screen on during a break, so the break over sound can play. Uses more battery.",
+  warning: "Seconds before a break ends to send a warning. 0 turns it off.",
   theme: "Changes the colors right away.",
   daily: "Work time each day that keeps your streak. Hours and minutes, such as 1:30.",
   weekly: "Work time you want each week, in hours and minutes. The week starts Monday.",
@@ -1250,11 +1251,11 @@ function settingsView() {
     <input class="field small" name="${kind}_earn" aria-label="Earned ${kind} break minutes" value="${s[`${kind}_earn`]}"> min break</div></div>`;
   const sections = {
     Timer: earn("short", "Short break earned") + earn("long", "Long break earned") + number("countdown", "Countdown before starting (seconds)"),
-    Alerts: choice("start_sound", "Start sound", ALERT_TONES) + choice("end_sound", "End sound", ALERT_TONES)
-      + choice("beeps", "Beeps per alert", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) + choice("beep_speed", "Beep speed", BEEP_SPEEDS)
+    Alerts: choice("end_sound", "Break over sound", ALERT_TONES)
+      + choice("beeps", "Beeps", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) + choice("beep_speed", "Beep speed", BEEP_SPEEDS)
       + row("volume", "Sound volume", `<input type="range" name="volume" min="0" max="100" value="${s.volume}"><span id="vol">${s.volume}%</span>`)
-      + toggle("silent", "Mute timer sounds") + toggle("notifications", "Show notifications") + toggle("keep_awake", "Keep screen on during a timer")
-      + number("warning", "Advance warning (seconds)"),
+      + toggle("silent", "Mute the break over sound") + toggle("notifications", "Notify when a break ends")
+      + toggle("keep_awake", "Keep screen on during breaks") + number("warning", "Warn before a break ends (seconds)"),
     Appearance: appearanceHtml(),
     Goals: number("daily", "Daily streak goal", `${Math.floor(s.daily / 60)}:${pad(s.daily % 60)}`)
       + number("weekly", "Weekly work goal", `${Math.floor(s.weekly / 60)}:${pad(s.weekly % 60)}`) + number("reminder", "Daily goal reminder (hour)"),
@@ -1295,7 +1296,6 @@ function settingsView() {
     if (!volume) return setNotice("Volume is 0%. Raise it to hear the sound.");
     playAlert(lastSound, volume, Number(form.beeps.value), form.beep_speed.value);
   };
-  form.start_sound.onchange = (e) => { lastSound = e.target.value; listen(); };
   form.end_sound.onchange = (e) => { lastSound = e.target.value; listen(); };
   form.beeps.onchange = listen;
   form.beep_speed.onchange = listen;
@@ -1307,7 +1307,7 @@ function settingsView() {
     const proposed = {};
     const problems = [];
     for (const key of ["silent", "notifications", "keep_awake"]) proposed[key] = form[key].checked;
-    for (const key of ["start_sound", "end_sound", "beep_speed"]) proposed[key] = form[key].value;
+    for (const key of ["end_sound", "beep_speed"]) proposed[key] = form[key].value;
     const whole = { countdown: [0, 3600], warning: [0, 3600], reminder: [0, 23],
       short_work: [1, 600], short_earn: [1, 600], long_work: [1, 600], long_earn: [1, 600], beeps: [1, 10], volume: [0, 100] };
     for (const [key, [low, high]] of Object.entries(whole)) {
