@@ -247,11 +247,11 @@ export class Timer {
           Object.assign(s, { phase: "paused" });
           s.pauses.push([s.resumed, null]);
           this.save();
-          this.notify(`${label} over. Focus is paused.`, s.config);
+          this.notify(`${label} over. Work is paused.`, s.config);
           return;
         }
         this.save();
-        this.notify(`${label} over. Focus continues.`, { ...s.config, silent: true });
+        this.notify(`${label} over. Work continues.`, { ...s.config, silent: true });
         this.sound("start", s.config);
       } else if (!s.brk.warned && s.brk.deadline - now <= s.config.warning) {
         s.brk.warned = true;
@@ -271,7 +271,7 @@ export class Timer {
         return;
       }
       let config = s.config;
-      const label = s.kind === "focus" ? "Focus" : "Break";
+      const label = s.kind === "focus" ? "Work" : "Break";
       // No unattended chain of sessions after sleep or a closed tab.
       this.finish(s.deadline, "completed", now - s.deadline < 5);
       this.save();
@@ -282,7 +282,7 @@ export class Timer {
     } else if (s.phase === "running" && !s.warned && s.deadline - now <= s.config.warning) {
       s.warned = true;
       this.save();
-      const label = s.kind === "focus" ? "Focus" : "Break";
+      const label = s.kind === "focus" ? "Work" : "Break";
       this.notify(`${label} ends in ${Math.max(1, Math.round(s.deadline - now))} seconds`, s.config);
     }
   }

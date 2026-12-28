@@ -129,7 +129,7 @@ check(await run(`document.querySelector("#category .picker-list").hidden
   && document.querySelector("#category .picker-button .tag").textContent === "Exam prep"`), "choosing a category closes the list and shows it in its color");
 await run(`document.querySelector('[data-action="START FOCUS"]').click()`);
 await sleep(2500);
-check(await run(`document.querySelector("#state-label").textContent`) === "Focus", "START FOCUS runs the stopwatch");
+check(await run(`document.querySelector("#state-label").textContent`) === "Work", "START WORK runs the stopwatch");
 check(await run(`document.querySelector("#digits").textContent`) !== "00:00", "the stopwatch counts up");
 await run(`document.querySelector("#task").value = "Chemistry"; document.querySelector("#task").dispatchEvent(new Event("input"))`);
 check(await run(`document.querySelector("#session-label").textContent`) === "Science - Exam prep - Chemistry",
@@ -138,14 +138,14 @@ await run(`document.querySelector("#category .picker-button").click(); document.
 check(await run(`document.querySelector("#session-label").textContent`) === "Science - Homework - Chemistry",
   "changing the category during focus updates that session");
 await run(`document.querySelector('[data-action="PAUSE"]').click()`);
-check(await run(`document.querySelector("#state-label").textContent`) === "Focus paused", "PAUSE pauses");
+check(await run(`document.querySelector("#state-label").textContent`) === "Work paused", "PAUSE pauses");
 await run(`document.querySelector('[data-action="RESUME"]').click()`);
 await run(`pomodoro.timer.data.timer.accrued += 600; pomodoro.timer.save()`);
 await sleep(400);
 await run(`window.__sessions = pomodoro.timer.data.sessions.length; document.querySelector('[data-action="TAKE SHORT BREAK"]').click()`);
 await sleep(400);
 check(await run(`document.querySelector("#state-label").textContent === "Short break"
-  && document.querySelector("#earned").textContent.startsWith("Focus so far")`), "a short break runs inside the focus session");
+  && document.querySelector("#earned").textContent.startsWith("Work so far")`), "a short break runs inside the focus session");
 await shot("2-break");
 await run(`document.querySelector('[data-action="END BREAK"]').click()`);
 check(await run(`pomodoro.timer.state.phase === "running" && pomodoro.timer.state.kind === "focus" && pomodoro.timer.data.sessions.length === window.__sessions`),
@@ -232,7 +232,12 @@ check(await run(`document.querySelectorAll("#day-history .history-day").length >
   "Week view lists its history under the calendar, separated by day");
 await shot("5-week");
 await run(`document.querySelector(".timeline .block").click()`);
-check(await run(`document.querySelector("dialog").open`), "clicking a block opens the session editor");
+check(await run(`document.querySelector("dialog").open && document.querySelector("#f-subject .picker-button") !== null
+  && !document.querySelector("dialog").textContent.includes("Focus quality") && !document.querySelector("#f-status")`),
+  "the session editor uses the colored dropdowns and has no status or rating");
+check(await run(`getComputedStyle(document.documentElement).overflow === "hidden"`), "the page behind a pop-up does not scroll");
+check(await run(`![...document.querySelectorAll("button, h1, h2, .state-label")].some((el) => /focus/i.test(el.textContent))`),
+  "no visible button or heading says focus");
 await run(`document.querySelector("#f-task").value = "Math homework 2"; document.querySelector('dialog button[value="save"]').click()`);
 check(await run(`pomodoro.timer.data.sessions.some((r) => r.task === "Math homework 2")`), "editing a session saves it");
 
@@ -264,8 +269,8 @@ await run(`{ const s = document.querySelector("#f-start"); s.value = "16:30"; s.
 check(await run(`document.querySelector("#f-end").value`) === "17:30", "moving the start moves the end and keeps one hour");
 await run(`document.querySelector("#f-task").value = "Piano";
   document.querySelector('[data-weekday="1"]').click(); document.querySelector('[data-weekday="3"]').click();`);
-check(await run(`document.querySelector("#f-repeat").dataset.value`) === "Days", "tapping days on the week strip picks those days");
-check(await run(`[...document.querySelectorAll("#f-repeat [data-repeat]")].map((b) => b.textContent).join(",")`)
+check(await run(`document.querySelector("#f-repeat").value`) === "Days", "tapping days on the week strip picks those days");
+check(await run(`[...document.querySelectorAll("#f-repeat option")].map((b) => b.textContent).join(",")`)
   === "Once,Every day,Every 2 days,Weekdays,Weekends,Pick days", "Repeat choices are in the requested order");
 await run(`document.querySelector("#plan-subject .picker-button").click()`);
 check(await run(`!document.querySelector("#plan-subject .picker-list").hidden && !document.querySelector("dialog").textContent.includes("No subject")`),
@@ -276,6 +281,11 @@ await run(`document.querySelector('dialog button[value="save"]').click()`);
 check(await run(`(() => { const p = pomodoro.timer.data.plans.find((x) => x.task === "Piano");
   return p && p.repeat === "Days" && p.days.join() === "1,3" && p.duration === 3600 && p.when.endsWith("16:30") && p.subject; })()`),
   "the focus block saves its days, start time and one-hour length");
+await run(`document.querySelector('[data-plan]').click()`);
+await send("Input.dispatchMouseEvent", { type: "mousePressed", x: 4, y: 400, button: "left", buttons: 1, clickCount: 1 });
+await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 4, y: 400, button: "left", buttons: 0, clickCount: 1 });
+check(await run(`!document.querySelector("dialog").open && getComputedStyle(document.documentElement).overflow !== "hidden"`),
+  "clicking outside a pop-up closes it and the page scrolls again");
 await run(`document.querySelector('[data-span="Day"]').click(); document.querySelector('[data-page="Timer"]').click();
   document.querySelector('[data-page="Calendar"]').click();`);
 check(await run(`document.querySelector('[data-span="Month"]').getAttribute("aria-pressed")`) === "true", "Calendar always opens on Month");

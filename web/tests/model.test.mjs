@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import test from "node:test";
 
 import { addDays, clock, dailyTotals, dayBlocks, dayWindow, isoDate, occurrences, streaks } from "../analysis.js";
@@ -51,7 +51,7 @@ test("a break that runs out returns to the same focus; only END FOCUS ends it", 
   env.advance(301);
   assert.deepEqual([env.timer.state.phase, env.timer.state.kind], ["running", "focus"]);
   assert.equal(env.timer.data.sessions.length, 0);
-  assert.equal(env.alerts.at(-1)[0], "Short break over. Focus continues.");
+  assert.equal(env.alerts.at(-1)[0], "Short break over. Work continues.");
   env.timer.setFocusDetails({ subject: "math" });
   env.advance(600);
   assert.equal(env.timer.elapsed(), 25 * 60 + 601);
@@ -130,9 +130,9 @@ test("fixed timer completes once and warns once", () => {
   env.timer.command("START FOCUS", { task: "Draft" });
   env.advance(51);
   env.advance(1);
-  assert.deepEqual(env.alerts.map((a) => a[0]), ["Focus ends in 9 seconds"]);
+  assert.deepEqual(env.alerts.map((a) => a[0]), ["Work ends in 9 seconds"]);
   env.advance(10);
-  assert.equal(env.alerts.at(-1)[0], "Focus complete");
+  assert.equal(env.alerts.at(-1)[0], "Work complete");
   assert.equal(env.timer.state.phase, "ready");
   assert.equal(env.timer.data.sessions.length, 1);
 });

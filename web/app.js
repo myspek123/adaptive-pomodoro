@@ -86,7 +86,7 @@ function subjectName(id) {
 function sessionTitle(row) {
   // Subject - Category - Task, for example "Math - Homework - Lesson 11".
   const category = row.category ? categoryRow(row.category).name : "";
-  return [subjectName(row.subject), category, row.task].filter(Boolean).join(" - ") || "Untitled focus";
+  return [subjectName(row.subject), category, row.task].filter(Boolean).join(" - ") || "Untitled work";
 }
 
 function currentLook() {
@@ -182,12 +182,12 @@ function askAboutBreakTime() {
   dialog.innerHTML = `<form method="dialog">
     <h2>Break time left</h2>
     <p>You still have ${short} of short break or ${long} of long break.</p>
-    <p>Starting a new focus? Keep it for that, or stop and clear it.</p>
+    <p>Starting a new work block? Keep it for that, or stop and clear it.</p>
     <div class="row"><button class="btn" value="clear">Stop and clear it</button><span class="spacer"></span>
-      <button class="btn primary" value="keep">Keep it for my next focus</button></div></form>`;
+      <button class="btn primary" value="keep">Keep it for my next work block</button></div></form>`;
   dialog.querySelector("form").addEventListener("submit", (event) => {
     timer.keepBreakTime(event.submitter?.value !== "clear");
-    setNotice(event.submitter?.value === "clear" ? "Break time cleared." : "Break time kept for your next focus within the hour.");
+    setNotice(event.submitter?.value === "clear" ? "Break time cleared." : "Break time kept for your next work block within the hour.");
     if (ui.page === "Timer") timerView();
   });
   dialog.showModal();
@@ -216,7 +216,7 @@ function timerView() {
         <label id="category-label">Category</label>
         ${picker("categories", "category", category)}
         ${streakHtml()}
-        ${upcoming ? `<h2>Next planned block</h2><div>${esc(upcoming.task || "Focus block")}</div>
+        ${upcoming ? `<h2>Next planned block</h2><div>${esc(upcoming.task || "Work block")}</div>
           <div class="muted">${fullDate(localDay(upcoming.start))} ${hhmm(upcoming.start)}</div>` : ""}
         <div class="hint">Ctrl+Space starts, pauses or resumes</div>
       </aside>
@@ -308,9 +308,9 @@ function paintTimer() {
   const s = timer.state;
   const kind = s.kind ?? "focus";
   const onBreak = s.phase === "break";
-  const name = { focus: "Focus", short: "Short break", long: "Long break" }[kind];
-  const label = { idle: "Ready to focus", ready: `${name} ready`, countdown: `${name} starts in`,
-    running: name, paused: "Focus paused", break: onBreak && (s.brk.kind === "short" ? "Short break" : "Long break") }[s.phase];
+  const name = { focus: "Work", short: "Short break", long: "Long break" }[kind];
+  const label = { idle: "Ready to work", ready: `${name} ready`, countdown: `${name} starts in`,
+    running: name, paused: "Work paused", break: onBreak && (s.brk.kind === "short" ? "Short break" : "Long break") }[s.phase];
   const stopwatch = kind === "focus" && !onBreak && (s.config ?? settings()).earned_breaks;
   const seconds = stopwatch && s.phase !== "countdown" ? timer.elapsed() : Math.ceil(timer.remaining());
   const digits = document.getElementById("digits");
@@ -326,7 +326,7 @@ function paintTimer() {
   progress.firstElementChild.style.width = `${100 * Math.max(0, planned - seconds) / planned}%`;
   const earned = document.getElementById("earned");
   const short = timer.earnedSeconds("short");
-  if (onBreak) earned.textContent = `Focus so far ${clock(timer.elapsed())}`;
+  if (onBreak) earned.textContent = `Work so far ${clock(timer.elapsed())}`;
   else if (settings().earned_breaks && short >= 1) {
     earned.textContent = `Break available   Short ${clock(timer.earnedSeconds("short"))}   Long ${clock(timer.earnedSeconds("long"))}`;
   } else earned.textContent = "";
@@ -337,7 +337,7 @@ function paintTimer() {
   ui.signature = signature;
   document.getElementById("state-label").textContent = label;
   document.getElementById("actions").innerHTML = actions.map((a) =>
-    `<button class="btn action" data-action="${a}">${a}</button>`).join("");
+    `<button class="btn action" data-action="${a}">${a.replace("FOCUS", "WORK")}</button>`).join("");
   const named = details.task || details.subject || details.category;
   document.getElementById("session-label").textContent = kind === "focus" && named ? sessionTitle(details) : "";
 }
@@ -368,7 +368,7 @@ document.addEventListener("visibilitychange", () => {
 
 function historyView(target) {
   const rows = [...data().sessions].sort((a, b) => b.start - a.start);
-  target.innerHTML = `<h2>History</h2>${rows.length ? "" : '<p class="muted">No focus sessions yet.</p>'}
+  target.innerHTML = `<h2>History</h2>${rows.length ? "" : '<p class="muted">No work sessions yet.</p>'}
     <div id="list">${rows.map(sessionCard).join("")}</div>`;
   target.querySelector("#list").addEventListener("click", editFromList);
 }
@@ -389,11 +389,11 @@ function dayHistory(days) {
   const label = (day) => `${parseDay(day).toLocaleString("en-GB", { weekday: "long" })} ${fullDate(day)}`;
   if (days.length === 1) {
     const rows = sessionsOn(days[0]);
-    return `<h2>History</h2>${rows.length ? rows.map(sessionCard).join("") : '<p class="muted">No focus sessions this day.</p>'}`;
+    return `<h2>History</h2>${rows.length ? rows.map(sessionCard).join("") : '<p class="muted">No work sessions this day.</p>'}`;
   }
   const groups = days.map((day) => [day, sessionsOn(day)]).filter(([, rows]) => rows.length).reverse();
   return `<h2>History</h2>${groups.length ? groups.map(([day, rows]) =>
-    `<h3 class="history-day">${label(day)}</h3>${rows.map(sessionCard).join("")}`).join("") : '<p class="muted">No focus sessions this week.</p>'}`;
+    `<h3 class="history-day">${label(day)}</h3>${rows.map(sessionCard).join("")}`).join("") : '<p class="muted">No work sessions this week.</p>'}`;
 }
 
 function sessionCard(row) {
@@ -404,7 +404,7 @@ function sessionCard(row) {
     <div class="grow">
       <div class="title">${esc(sessionTitle(row))}</div>
       <div><span class="swatch" style="background:${esc(cat.color)}"></span>${fullDate(day)} · ${row.status[0].toUpperCase() + row.status.slice(1)}</div>
-      <div class="muted">${hhmm(row.start)} to ${end} · ${focusText(row.actual)} focused · ${row.pauses.length} pauses · ${focusText(row.break_seconds)} break</div>
+      <div class="muted">${hhmm(row.start)} to ${end} · ${focusText(row.actual)} worked · ${row.pauses.length} pauses · ${focusText(row.break_seconds)} break</div>
     </div>
     <button class="btn icon" data-edit="${esc(row.id)}" title="Edit session" aria-label="Edit session">✏️</button>
   </div>`;
@@ -422,12 +422,25 @@ function subjectOptions(selected) {
     `<option value="${esc(id)}" ${id === selected ? "selected" : ""}>${esc(name)}</option>`).join("");
 }
 
+const openModal = dialog.showModal.bind(dialog);
+dialog.showModal = () => {
+  document.documentElement.classList.add("modal-open");
+  openModal();
+};
+dialog.addEventListener("close", () => document.documentElement.classList.remove("modal-open"));
+dialog.addEventListener("click", (e) => {
+  if (e.target !== dialog) return;
+  const r = dialog.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
+});
+
 function formDialog(title, fields, onSave, onDelete) {
   dialog.innerHTML = `<form method="dialog">
     <div class="row"><h2>${esc(title)}</h2><span class="spacer"></span>
       <button class="btn icon" value="cancel" title="Close" aria-label="Close">✕</button></div>
     <div class="errors" id="errors"></div>
-    <div class="grid">${fields.map(([key, label, value, options]) => `
+    <div class="grid">${fields.map(([key, label, value, options]) => options?.picker ? `
+      <label id="f-${key}-label">${esc(label)}</label>${picker(options.picker, key, value, "f-")}` : `
       <label for="f-${key}">${esc(label)}</label>
       ${options ? `<select class="field" id="f-${key}" name="${key}">${options}</select>`
         : key === "notes" ? `<textarea class="field" id="f-${key}" name="${key}" rows="3">${esc(value)}</textarea>`
@@ -439,6 +452,7 @@ function formDialog(title, fields, onSave, onDelete) {
       <button class="btn primary" value="save">Save</button>
     </div></form>`;
   const form = dialog.querySelector("form");
+  bindPickers(form);
   form.addEventListener("submit", (event) => {
     const choice = event.submitter?.value;
     if (choice === "delete") {
@@ -454,6 +468,7 @@ function formDialog(title, fields, onSave, onDelete) {
     if (choice !== "save") return;
     event.preventDefault();
     const values = Object.fromEntries(new FormData(form));
+    form.querySelectorAll(".picker").forEach((box) => { values[box.dataset.field] = box.dataset.value; });
     const problems = onSave(values);
     if (problems?.length) {
       dialog.querySelector("#errors").innerHTML = problems.map(esc).join("<br>");
@@ -482,15 +497,12 @@ function editSession(row) {
   const minutes = (s) => String(Math.round(s / 60 * 10) / 10);
   formDialog("Edit session", [
     ["task", "Task", row.task],
-    ["subject", "Subject", "", subjectOptions(row.subject)],
-    ["category", "Category", "", categoryOptions(row.category)],
+    ["subject", "Subject", row.subject, { picker: "subjects" }],
+    ["category", "Category", row.category, { picker: "categories" }],
     ["start", "Started (DD.MM.YYYY HH:MM)", dateTimeText(row.start)],
     ["end", "Ended (DD.MM.YYYY HH:MM)", dateTimeText(row.end)],
-    ["actual", "Focused minutes", minutes(row.actual)],
+    ["actual", "Work minutes", minutes(row.actual)],
     ["break_seconds", "Break minutes", minutes(row.break_seconds)],
-    ["status", "Status", "", ["completed", "ended"].map((s) => `<option ${s === row.status ? "selected" : ""}>${s}</option>`).join("")],
-    ["quality", "Focus quality", "", ["Unrated", "1", "2", "3", "4", "5"].map((q) =>
-      `<option ${String(row.quality ?? "Unrated") === q ? "selected" : ""}>${q}</option>`).join("")],
     ["notes", "Notes", row.notes],
   ], (v) => {
     const problems = [];
@@ -500,18 +512,17 @@ function editSession(row) {
     if (end === null) problems.push("Ended: enter DD.MM.YYYY HH:MM.");
     const actual = Number(v.actual) * 60;
     const breakSeconds = Number(v.break_seconds) * 60;
-    if (!(actual >= 0)) problems.push("Focused minutes: enter a number, 0 or more.");
+    if (!(actual >= 0)) problems.push("Work minutes: enter a number, 0 or more.");
     if (!(breakSeconds >= 0)) problems.push("Break minutes: enter a number, 0 or more.");
     if (start !== null && end !== null && (end < start || actual > end - start + 60)) {
-      problems.push("The end must be after the start and leave room for the focused minutes.");
+      problems.push("The end must be after the start and leave room for the work minutes.");
     }
     if (problems.length) return problems;
     const shift = start - row.start;
     Object.assign(row, {
-      task: v.task.trim(), subject: v.subject, category: v.category, start, end, status: v.status, notes: v.notes,
+      task: v.task.trim(), subject: v.subject, category: v.category, start, end, notes: v.notes,
       actual: v.actual === minutes(row.actual) ? row.actual : actual,
       break_seconds: v.break_seconds === minutes(row.break_seconds) ? row.break_seconds : breakSeconds,
-      quality: v.quality === "Unrated" ? null : Number(v.quality),
       pauses: row.pauses.map(([a, b]) => [a + shift, b === null ? b : b + shift]),
       breaks: (row.breaks ?? []).map(([a, b]) => [a + shift, b + shift]),
     });
@@ -542,7 +553,7 @@ function editPlan(plan, when) {
   const repeat = plan.repeat === "Weekly" ? "Days" : plan.repeat;
   const startMinutes = minutesOf(time) ?? 540;
   dialog.innerHTML = `<form method="dialog" class="plan-form">
-    <div class="row"><h2>${existing ? "Edit focus block" : "Schedule focus block"}</h2><span class="spacer"></span>
+    <div class="row"><h2>${existing ? "Edit work block" : "Schedule work block"}</h2><span class="spacer"></span>
       <button class="btn icon" value="cancel" title="Close" aria-label="Close">✕</button></div>
     <div class="errors" id="errors"></div>
     <div class="grid">
@@ -553,9 +564,9 @@ function editPlan(plan, when) {
       <label for="f-start">Time</label>
       <div class="time-range"><input class="field" id="f-start" name="start" value="${clockOf(startMinutes)}" aria-label="Start time">
         <span>to</span><input class="field" id="f-end" name="end" value="${clockOf(startMinutes + Math.round(plan.duration / 60))}" aria-label="End time"></div>
-      <label id="repeat-label">Repeat</label>
-      <div class="repeat-choices" id="f-repeat" role="radiogroup" aria-labelledby="repeat-label" data-value="${repeat}">${Object.entries(REPEATS).map(([value, label]) =>
-        `<button type="button" class="repeat-choice" role="radio" data-repeat="${value}" aria-checked="${value === repeat}">${label}</button>`).join("")}</div>
+      <label for="f-repeat">Repeat</label>
+      <select class="field" id="f-repeat" name="repeat">${Object.entries(REPEATS).map(([value, label]) =>
+        `<option value="${value}" ${value === repeat ? "selected" : ""}>${label}</option>`).join("")}</select>
       <span></span><div class="week-strip" id="week-strip" role="group" aria-label="Repeat on">${WEEKDAYS.map((letter, i) =>
         `<button type="button" class="day-toggle" data-weekday="${i}" aria-pressed="${days.includes(i)}"
           aria-label="${["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][i]}">${letter}</button>`).join("")}</div>
@@ -568,21 +579,14 @@ function editPlan(plan, when) {
   bindPickers(form);
   const strip = form.querySelector("#week-strip");
   const repeatBox = form.querySelector("#f-repeat");
-  // The Repeat row behaves like a dropdown value: repeatValue() reads it, setRepeat() changes it.
-  const repeatValue = () => repeatBox.dataset.value;
-  const setRepeat = (value) => {
-    repeatBox.dataset.value = value;
-    repeatBox.querySelectorAll("[data-repeat]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.repeat === value)));
-  };
+  const repeatValue = () => repeatBox.value;
+  const setRepeat = (value) => { repeatBox.value = value; };
   const presets = { Daily: [0, 1, 2, 3, 4, 5, 6], Weekdays: [0, 1, 2, 3, 4], Weekends: [5, 6] };
   const showStrip = () => {
     strip.hidden = ["Once", "Every 2 days"].includes(repeatValue());
     strip.previousElementSibling.hidden = strip.hidden;
   };
-  repeatBox.onclick = (e) => {
-    const choice = e.target.closest("[data-repeat]");
-    if (!choice) return;
-    setRepeat(choice.dataset.repeat);
+  repeatBox.onchange = () => {
     const preset = presets[repeatValue()];
     if (preset) days = [...preset];
     if (repeatValue() === "Days" && !days.length) days = [originWeekday];
@@ -616,7 +620,7 @@ function editPlan(plan, when) {
     if (choice === "cancel" || !choice) return;
     event.preventDefault();
     if (choice === "delete") {
-      if (!confirm("Delete this focus block and its repeats?")) return;
+      if (!confirm("Delete this work block and its repeats?")) return;
       data().plans.splice(data().plans.indexOf(plan), 1);
     } else {
       const problems = [];
@@ -668,7 +672,7 @@ function calendarView() {
         </div>
         <div class="calendar-actions">
           ${span === "Day" ? `<button class="btn rest-button" data-rest aria-pressed="${rest}" title="${rest ? "Remove rest day" : "Mark as a rest day"}">Rest day</button>` : ""}
-          <button class="btn schedule-button" data-plan aria-label="Schedule a focus block" title="Schedule a focus block"><span class="plus-icon" aria-hidden="true"></span><span class="schedule-label">Schedule</span></button>
+          <button class="btn schedule-button" data-plan aria-label="Schedule a work block" title="Schedule a work block"><span class="plus-icon" aria-hidden="true"></span><span class="schedule-label">Schedule</span></button>
         </div>
       </div>
     </div>
@@ -727,7 +731,7 @@ function monthView() {
       : scheduled ? "color-mix(in srgb, #c98b78 22%, var(--panel))" : "var(--panel)";
     const rest = data().rests.includes(day) ? '<span class="muted" style="float:right;font-size:14px">Rest</span>' : "";
     return `<div class="tile ${day === today() ? "today" : ""} ${seconds ? "worked" : ""} ${scheduled && !seconds ? "planned" : ""}" data-day="${day}"
-      title="${seconds ? `${focusText(seconds)} focused` : scheduled ? "Planned" : ""}" style="background:${color};${n === 0 ? `grid-column-start:${offset + 1}` : ""}">
+      title="${seconds ? `${focusText(seconds)} worked` : scheduled ? "Planned" : ""}" style="background:${color};${n === 0 ? `grid-column-start:${offset + 1}` : ""}">
       <div class="n">${n + 1}${rest}</div>
       ${seconds ? `<div class="m">${focusText(seconds)}</div>` : ""}</div>`;
   }).join("");
@@ -752,7 +756,7 @@ function monthView() {
     <h2>Planned blocks</h2>
     ${upcoming.length ? upcoming.map(planCard).join("") : '<p class="muted">Nothing planned for the next 7 days.</p>'}
     <h2>Activities</h2>
-    ${history || '<p class="muted">No focus time this month.</p>'}`;
+    ${history || '<p class="muted">No work time this month.</p>'}`;
   document.getElementById("cal-body").addEventListener("click", (e) => {
     const day = e.target.closest("[data-day]")?.dataset.day;
     if (day) openDay(day);
@@ -769,9 +773,9 @@ function planCard(plan) {
   const rest = data().rests.includes(localDay(plan.start));
   const status = plan.done ? "Completed" : rest ? "Rest day" : missed ? "Missed" : "Planned";
   return `<div class="card"><div class="grow">
-    <div class="title">${esc(plan.task || "Focus block")}</div>
+    <div class="title">${esc(plan.task || "Work block")}</div>
     <div><span class="swatch" style="background:${esc(cat.color)}"></span>${fullDate(localDay(plan.start))} ${hhmm(plan.start)} · ${focusText(plan.duration)} · ${esc(cat.name)} · ${status}</div></div>
-    ${plan.done ? "" : `<button class="btn" data-plan-start="${esc(plan.key)}">START FOCUS</button>`}
+    ${plan.done ? "" : `<button class="btn" data-plan-start="${esc(plan.key)}">START WORK</button>`}
     <button class="btn icon" data-plan-edit="${esc(plan.id)}" title="${plan.repeat === "Once" ? "Edit" : "Edit series"}" aria-label="Edit">✏️</button></div>`;
 }
 
@@ -793,7 +797,7 @@ function timeline(days) {
   blocks.flat().forEach((b) => { totals[b.kind] += b.end - b.start; });
   const body = document.getElementById("cal-body");
   body.innerHTML = `<div class="legend calendar-legend">
-        <span><span class="box" style="background:var(--focus);border-color:var(--focus)"></span>Focus ${focusText(totals.focus)}</span>
+        <span><span class="box" style="background:var(--focus);border-color:var(--focus)"></span>Work ${focusText(totals.focus)}</span>
         <span class="${totals.break ? "" : "zero-total"}"><span class="box" style="border-color:var(--break)"></span>Break ${focusText(totals.break)}</span>
       </div>
     <div class="timeline" id="timeline"></div>
@@ -868,8 +872,8 @@ function drawTimeline(box, days, windows, blocks, plans) {
       const top = yOf(plan.start - begin);
       const bottom = yOf(plan.start + plan.duration - begin);
       addEvent(top, bottom, 26, (left, w, top, height) =>
-        parts.push(`<div class="plan-block" data-plan-edit="${esc(plan.id)}" title="Planned · ${esc(plan.task || "Focus block")} · ${hhmm(plan.start)}"
-        style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;border-color:${esc(cat.color)};color:${esc(cat.color)}">Planned · ${esc(plan.task || "Focus block")}</div>`));
+        parts.push(`<div class="plan-block" data-plan-edit="${esc(plan.id)}" title="Planned · ${esc(plan.task || "Work block")} · ${hhmm(plan.start)}"
+        style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;border-color:${esc(cat.color)};color:${esc(cat.color)}">Planned · ${esc(plan.task || "Work block")}</div>`));
     }
     const sessions = new Map();
     for (const block of blocks[i]) {
@@ -897,9 +901,9 @@ function drawTimeline(box, days, windows, blocks, plans) {
       const span = `${hhmm(row.start)}–${hhmm(row.end)}`;
       const detail = `${span} · ${focusText(row.actual)}`;
       addEvent(yOf(start - begin), yOf(end - begin), 44, (left, w, displayTop, height) => {
-        parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(row.task || "Untitled focus")} · ${detail} · ${esc(tags)}"
+        parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(row.task || "Untitled work")} · ${detail} · ${esc(tags)}"
           style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;background:${esc(cat.color)}">
-          <div class="block-heading"><div class="t">${esc(row.task || "Untitled focus")}</div>
+          <div class="block-heading"><div class="t">${esc(row.task || "Untitled work")}</div>
           <div class="block-category">${esc(tags)}</div></div><div class="l">${detail}</div></div>`);
         for (const b of inner) {
           const when = `${hhmm(b.start)}–${hhmm(b.end)}`;
@@ -975,22 +979,13 @@ function insightsView(target) {
   const completed = due.filter((p) => p.done).length;
   const metric = (title, value) => `<div class="card"><div class="grow"><div class="title">${title}</div><div class="muted">${value}</div></div></div>`;
   const parts = [
-    metric("Focus goals", `Today ${focusText(totals[day] ?? 0)} of ${goal} min · This week ${focusText(total)} of ${weekly} min · Last week ${focusText(previous)}`),
+    metric("Work goals", `Today ${focusText(totals[day] ?? 0)} of ${goal} min · This week ${focusText(total)} of ${weekly} min · Last week ${focusText(previous)}`),
     metric("Consistency", `Current streak ${current} days · Longest ${longest} days · Highest day ${focusText(Math.max(0, ...Object.values(totals)))}`),
     metric("Weekly commitments", due.length ? `${Math.round(100 * completed / due.length)}% completed (${completed} of ${due.length}) · ${due.length - completed} missed` : "No commitments due this week."),
   ];
   if (rows.length) {
     const pauses = rows.reduce((s, r) => s + r.pauses.length, 0);
     parts.push(metric("Interruptions", `${(pauses / rows.length).toFixed(1)} pauses per session (${rows.length} sessions)`));
-  }
-  const hour = (r) => `${pad(new Date(r.start * 1000).getHours())}:00`;
-  const weekday = (r) => new Date(r.start * 1000).toLocaleString("en-GB", { weekday: "long" });
-  parts.push("<h2>Focus quality patterns</h2>");
-  for (const [label, classify] of [["Start hour", hour], ["Weekday", weekday],
-    ["Work category", (r) => categoryRow(r.category).name]]) {
-    const results = ranked(rows, classify);
-    parts.push(metric(label, results.length ? results.slice(0, 4).map(([n, score, count]) => `${esc(n)} ${score.toFixed(1)} (${count} sessions)`).join(" · ")
-      : "Rate at least 3 sessions per group in History to see this."));
   }
   target.innerHTML = `<h2>Productivity insights</h2>${parts.join("")}`;
 }
@@ -1044,7 +1039,7 @@ function listPanel(kind) {
 
 function dataView(target) {
   target.innerHTML = `<h2>Data</h2>
-    <div class="card"><div class="grow"><div class="title">Session spreadsheet</div><div class="muted">CSV file of every focus session</div></div>
+    <div class="card"><div class="grow"><div class="title">Session spreadsheet</div><div class="muted">CSV file of every work session</div></div>
       <button class="btn" id="csv">Export sessions</button></div>
     <div class="card"><div class="grow"><div class="title">Backup</div><div class="muted">Sessions, schedule and settings in one file</div></div>
       <button class="btn" id="backup">Save backup</button></div>
@@ -1058,7 +1053,7 @@ function dataView(target) {
   };
   const file = target.querySelector("#file");
   target.querySelector("#restore").onclick = () => {
-    if (timer.state.phase !== "idle") return setNotice("Finish the current focus and break before restoring a backup.");
+    if (timer.state.phase !== "idle") return setNotice("Finish the current work block and break before restoring a backup.");
     file.click();
   };
   file.onchange = async () => {
@@ -1179,10 +1174,10 @@ function deleteListItem(kind, item) {
 // ---------- settings ----------
 
 const HINTS = {
-  short_work: "Minutes of focus that earn the short break on the right. Shorter focus earns a share.",
-  long_work: "Minutes of focus that earn the long break on the right. Shorter focus earns a share.",
+  short_work: "Minutes of work that earn the short break on the right. Shorter work earns a share.",
+  long_work: "Minutes of work that earn the long break on the right. Shorter work earns a share.",
   countdown: "Seconds between pressing Start and the timer beginning. 0 starts right away.",
-  start_sound: "Plays when focus or a break begins. Picking one plays it.",
+  start_sound: "Plays when work or a break begins. Picking one plays it.",
   end_sound: "Plays when a timer ends and waits for you. Picking one plays it.",
   beeps: "How many times the sound repeats. Picking a number plays it.",
   beep_speed: "Time between beeps. Picking a speed plays it.",
@@ -1192,8 +1187,8 @@ const HINTS = {
   keep_awake: "Keeps the screen on while a timer runs, so the alert can play. Uses more battery.",
   warning: "Seconds before a timer ends to send a warning. 0 turns it off.",
   theme: "Changes the colors right away.",
-  daily: "Focus time each day that keeps your streak. Hours and minutes, such as 1:30.",
-  weekly: "Minutes of focus you want each week. The week starts Monday.",
+  daily: "Work time each day that keeps your streak. Hours and minutes, such as 1:30.",
+  weekly: "Minutes of work you want each week. The week starts Monday.",
   reminder: "Hour of the day to remind you if the streak goal is not reached. 18 is 6 p.m. 0 turns it off.",
 };
 
@@ -1209,7 +1204,7 @@ function settingsView() {
     return `<div class="setting" title="${esc(HINTS[key] ?? "")}"><div class="what"><b>${title}</b></div><div class="control">${control}</div></div>`;
   }
   const earn = (kind, title) => `<div class="setting" title="${esc(HINTS[`${kind}_work`])}"><div class="what"><b>${title}</b></div>
-    <div class="control">For every <input class="field small" name="${kind}_work" aria-label="Focus minutes for ${kind} break" value="${s[`${kind}_work`]}"> min focus, allow
+    <div class="control">For every <input class="field small" name="${kind}_work" aria-label="Work minutes for ${kind} break" value="${s[`${kind}_work`]}"> min work, allow
     <input class="field small" name="${kind}_earn" aria-label="Earned ${kind} break minutes" value="${s[`${kind}_earn`]}"> min break</div></div>`;
   const sections = {
     Timer: earn("short", "Short break earned") + earn("long", "Long break earned") + number("countdown", "Countdown before starting (seconds)"),
@@ -1220,7 +1215,7 @@ function settingsView() {
       + number("warning", "Advance warning (seconds)"),
     Appearance: appearanceHtml(),
     Goals: number("daily", "Daily streak goal (hours:minutes)", `${Math.floor(s.daily / 60)}:${pad(s.daily % 60)}`)
-      + number("weekly", "Weekly focus goal (minutes)") + number("reminder", "Daily goal reminder (hour)"),
+      + number("weekly", "Weekly work goal (minutes)") + number("reminder", "Daily goal reminder (hour)"),
   };
   const tools = { "Subjects & categories": listsView, History: historyView, Insights: insightsView, Data: dataView };
   const order = ["Timer", "Subjects & categories", "Appearance", "Alerts", "Goals", "History", "Insights", "Data"];
@@ -1310,7 +1305,7 @@ function appearanceHtml() {
       <div class="chips"><span style="background:${t.focus}"></span><span style="background:${t.break}"></span><span style="background:${t.panel}"></span></div></button>`).join("")}</div>
     ${line("Text size", select("size", SIZES))}${line("Font", select("font", FONTS))}${line("Timer digits", select("digits", DIGITS))}
     ${line("Corners", select("corners", CORNERS))}
-    ${color("focus", "Focus color")}${color("break", "Break color")}${color("bg", "Background")}${color("panel", "Panels")}
+    ${color("focus", "Work color")}${color("break", "Break color")}${color("bg", "Background")}${color("panel", "Panels")}
     ${color("line", "Lines and buttons")}${color("ink", "Text")}${color("muted", "Secondary text")}
     <div class="row" style="margin-top:8px"><button type="button" class="btn" data-reset-look>Undo my changes to ${esc(s.theme)}</button></div>`;
 }
