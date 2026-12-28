@@ -117,10 +117,16 @@ check(await run(`document.querySelector("#subject").nextElementSibling.id === "c
   && !document.querySelector("#subject").textContent.includes("No subject") && !document.querySelector("#category").textContent.includes("Uncategorized")`),
   "Subject appears immediately above Category");
 await run(`pomodoro.timer.settings.auto_break = true;
+  document.querySelector("#subject .picker-button").click();
   document.querySelector('#subject [data-pick="' + pomodoro.timer.data.subjects[0].id + '"]').click();
-  document.querySelector('#category [data-pick="1"]').click();`);
-check(await run(`document.querySelector('#category [data-pick="1"]').getAttribute("aria-checked") === "true"
-  && getComputedStyle(document.querySelector('#category [data-pick="1"]')).backgroundColor !== "rgba(0, 0, 0, 0)"`), "the chosen category pill fills with its color");
+  document.querySelector("#category .picker-button").click();`);
+check(await run(`!document.querySelector("#category .picker-list").hidden
+  && [...document.querySelectorAll("#category .picker-option .tag")].every((t) => getComputedStyle(t).backgroundColor !== "rgba(0, 0, 0, 0)")`),
+  "the Category dropdown opens a list of colored labels");
+await shot("1b-category-dropdown");
+await run(`document.querySelector('#category [data-pick="1"]').click()`);
+check(await run(`document.querySelector("#category .picker-list").hidden
+  && document.querySelector("#category .picker-button .tag").textContent === "Exam prep"`), "choosing a category closes the list and shows it in its color");
 await run(`document.querySelector('[data-action="START FOCUS"]').click()`);
 await sleep(2500);
 check(await run(`document.querySelector("#state-label").textContent`) === "Focus", "START FOCUS runs the stopwatch");
@@ -128,7 +134,7 @@ check(await run(`document.querySelector("#digits").textContent`) !== "00:00", "t
 await run(`document.querySelector("#task").value = "Chemistry"; document.querySelector("#task").dispatchEvent(new Event("input"))`);
 check(await run(`document.querySelector("#session-label").textContent`) === "Science - Exam prep - Chemistry",
   "the running timer shows the title, subject and category from the Timer page");
-await run(`document.querySelector('#category [data-pick="0"]').click()`);
+await run(`document.querySelector("#category .picker-button").click(); document.querySelector('#category [data-pick="0"]').click()`);
 check(await run(`document.querySelector("#session-label").textContent`) === "Science - Homework - Chemistry",
   "changing the category during focus updates that session");
 await run(`document.querySelector('[data-action="PAUSE"]').click()`);
@@ -155,7 +161,7 @@ check(await run(`(() => {
   return session.task === "Chemistry" && session.subject === pomodoro.timer.data.subjects[0].id && session.category === "0";
 })()`), "the session saves both fields from the Timer page");
 await run(`document.querySelector('[data-page="Timer"]').click()`);
-check(await run(`document.querySelector("#task").value === "" && !document.querySelector('.pills [aria-checked="true"]')`),
+check(await run(`document.querySelector("#task").value === "" && !document.querySelector(".picker-button .tag")`),
   "after a focus session the Timer fields start blank");
 
 // Every screen renders without errors.

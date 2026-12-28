@@ -208,9 +208,9 @@ function timerView() {
         <label for="task">What are you working on?</label>
         <input class="field" id="task" value="${esc(task)}" maxlength="80">
         <label id="subject-label">Subject</label>
-        <div class="pills" id="subject" role="radiogroup" aria-labelledby="subject-label" data-field="subject">${pills("subjects", subject)}</div>
+        ${picker("subjects", "subject", subject)}
         <label id="category-label">Category</label>
-        <div class="pills" id="category" role="radiogroup" aria-labelledby="category-label" data-field="category">${pills("categories", category)}</div>
+        ${picker("categories", "category", category)}
         ${streakHtml()}
         ${upcoming ? `<h2>Next planned block</h2><div>${esc(upcoming.task || "Focus block")}</div>
           <div class="muted">${fullDate(localDay(upcoming.start))} ${hhmm(upcoming.start)}</div>` : ""}
@@ -221,14 +221,21 @@ function timerView() {
     timer.setFocusDetails({ task: e.target.value });
     paintTimer();
   });
-  for (const group of main.querySelectorAll(".pills")) {
-    group.addEventListener("click", (e) => {
-      const pill = e.target.closest("[data-pick]");
-      if (!pill) return;
-      // Tapping the chosen pill again clears it.
-      const value = pill.getAttribute("aria-checked") === "true" ? "" : pill.dataset.pick;
-      timer.setFocusDetails({ [group.dataset.field]: value });
-      group.querySelectorAll("[data-pick]").forEach((p) => p.setAttribute("aria-checked", String(p.dataset.pick === value)));
+  for (const box of main.querySelectorAll(".picker")) {
+    const button = box.querySelector(".picker-button");
+    const list = box.querySelector(".picker-list");
+    button.addEventListener("click", () => openPicker(list.hidden ? box : null));
+    list.addEventListener("click", (e) => {
+      const option = e.target.closest("[data-pick]");
+      if (!option) return;
+      // Choosing the selected item again leaves the field blank.
+      const value = option.getAttribute("aria-selected") === "true" ? "" : option.dataset.pick;
+      timer.setFocusDetails({ [box.dataset.field]: value });
+      const item = data()[box.dataset.kind].find((i) => i.id === value);
+      button.querySelector(".picker-value").innerHTML = item ? tag(item) : "";
+      list.querySelectorAll("[data-pick]").forEach((o) => o.setAttribute("aria-selected", String(o.dataset.pick === value)));
+      openPicker(null);
+      button.focus();
       paintTimer();
     });
   }
@@ -240,12 +247,31 @@ function timerView() {
   paintTimer();
 }
 
-function pills(kind, selected) {
-  const items = data()[kind];
-  if (!items.length) return `<span class="muted">Add some in Settings → Subjects & categories</span>`;
-  return items.map((item) => `<button type="button" class="pill" role="radio" data-pick="${esc(item.id)}"
-    aria-checked="${item.id === selected}" style="--pill:${esc(item.color)}">${esc(item.name)}</button>`).join("");
+function tag(item) {
+  return `<span class="tag" style="--pill:${esc(item.color)}">${esc(item.name)}</span>`;
 }
+
+function picker(kind, field, selected) {
+  // A dropdown whose choices are small labels in each item's own color.
+  const items = data()[kind];
+  const chosen = items.find((item) => item.id === selected);
+  return `<div class="picker" id="${field}" data-field="${field}" data-kind="${kind}">
+    <button type="button" class="field picker-button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="${field}-label">
+      <span class="picker-value">${chosen ? tag(chosen) : ""}</span><span class="chevron" aria-hidden="true"></span></button>
+    <div class="picker-list" role="listbox" aria-labelledby="${field}-label" hidden>${items.map((item) =>
+      `<button type="button" class="picker-option" role="option" data-pick="${esc(item.id)}" aria-selected="${item.id === selected}">${tag(item)}</button>`).join("")
+      || '<span class="muted">Add some in Settings → Subjects & categories</span>'}</div></div>`;
+}
+
+function openPicker(box) {
+  for (const other of document.querySelectorAll(".picker")) {
+    const open = other === box;
+    other.querySelector(".picker-list").hidden = !open;
+    other.querySelector(".picker-button").setAttribute("aria-expanded", String(open));
+  }
+}
+document.addEventListener("click", (e) => { if (!e.target.closest(".picker")) openPicker(null); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") openPicker(null); });
 
 function streakHtml() {
   const totals = dailyTotals(data().sessions);
