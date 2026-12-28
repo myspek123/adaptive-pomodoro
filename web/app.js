@@ -207,10 +207,10 @@ function timerView() {
         <h2>Set up your sprint</h2>
         <label for="task">What are you working on?</label>
         <input class="field" id="task" value="${esc(task)}" maxlength="80">
-        <label for="subject">Subject</label>
-        <select class="field" id="subject">${subjectOptions(subject)}</select>
-        <label for="category">Category</label>
-        <select class="field" id="category">${categoryOptions(category)}</select>
+        <label id="subject-label">Subject</label>
+        <div class="pills" id="subject" role="radiogroup" aria-labelledby="subject-label" data-field="subject">${pills("subjects", subject)}</div>
+        <label id="category-label">Category</label>
+        <div class="pills" id="category" role="radiogroup" aria-labelledby="category-label" data-field="category">${pills("categories", category)}</div>
         ${streakHtml()}
         ${upcoming ? `<h2>Next planned block</h2><div>${esc(upcoming.task || "Focus block")}</div>
           <div class="muted">${fullDate(localDay(upcoming.start))} ${hhmm(upcoming.start)}</div>` : ""}
@@ -221,20 +221,30 @@ function timerView() {
     timer.setFocusDetails({ task: e.target.value });
     paintTimer();
   });
-  main.querySelector("#subject").addEventListener("change", (e) => {
-    timer.setFocusDetails({ subject: e.target.value });
-    paintTimer();
-  });
-  main.querySelector("#category").addEventListener("change", (e) => {
-    timer.setFocusDetails({ category: e.target.value });
-    paintTimer();
-  });
+  for (const group of main.querySelectorAll(".pills")) {
+    group.addEventListener("click", (e) => {
+      const pill = e.target.closest("[data-pick]");
+      if (!pill) return;
+      // Tapping the chosen pill again clears it.
+      const value = pill.getAttribute("aria-checked") === "true" ? "" : pill.dataset.pick;
+      timer.setFocusDetails({ [group.dataset.field]: value });
+      group.querySelectorAll("[data-pick]").forEach((p) => p.setAttribute("aria-checked", String(p.dataset.pick === value)));
+      paintTimer();
+    });
+  }
   main.querySelector("#actions").addEventListener("click", (e) => {
     const action = e.target.closest("[data-action]")?.dataset.action;
     if (action) command(action);
   });
   ui.signature = null;
   paintTimer();
+}
+
+function pills(kind, selected) {
+  const items = data()[kind];
+  if (!items.length) return `<span class="muted">Add some in Settings → Subjects & categories</span>`;
+  return items.map((item) => `<button type="button" class="pill" role="radio" data-pick="${esc(item.id)}"
+    aria-checked="${item.id === selected}" style="--pill:${esc(item.color)}">${esc(item.name)}</button>`).join("");
 }
 
 function streakHtml() {
@@ -555,13 +565,11 @@ function monthView() {
   const tiles = Array.from({ length: count }, (_, n) => {
     const day = addDays(first, n);
     const seconds = totals[day] ?? 0;
-    let intensity = Math.min(1, seconds / (settings().daily * 60));
-    intensity = seconds ? 0.25 + 0.75 * intensity : 0;
-    const rgb = [1, 3, 5].map((i) => parseInt(panel.slice(i, i + 2), 16));
-    const color = "#" + rgb.map((low, i) => pad(Math.round(low + ([103, 70, 53][i] - low) * intensity).toString(16))).join("");
+    const share = Math.min(1, seconds / (settings().daily * 60));
+    const color = seconds ? `color-mix(in srgb, var(--focus) ${Math.round(12 + 20 * share)}%, var(--panel))` : "var(--panel)";
     const scheduled = plans.filter((p) => localDay(p.start) === day).length;
     const rest = data().rests.includes(day) ? '<span class="muted" style="float:right;font-size:14px">Rest</span>' : "";
-    return `<div class="tile ${day === today() ? "today" : ""}" data-day="${day}" style="background:${color};${n === 0 ? `grid-column-start:${offset + 1}` : ""}">
+    return `<div class="tile ${day === today() ? "today" : ""} ${seconds ? "worked" : ""}" data-day="${day}" style="background:${color};${n === 0 ? `grid-column-start:${offset + 1}` : ""}">
       <div class="n">${n + 1}${rest}</div>
       ${seconds ? `<div class="m">${focusText(seconds)}</div>` : ""}
       ${scheduled ? `<div class="m muted">${scheduled} planned</div>` : ""}</div>`;

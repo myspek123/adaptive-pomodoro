@@ -1,4 +1,4 @@
-﻿// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
+// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
 // Usage: node tests/browser-check.mjs <app url> <screenshot folder>
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -113,12 +113,14 @@ check(await run(`pomodoro.timer.data.subjects.some((subject) => subject.name ===
 check(await run(`!document.querySelector('[data-section="Subjects"], [data-section="Start & breaks"]')`),
   "Subjects live in Data and the Start & breaks section is gone");
 await run(`document.querySelector('[data-page="Timer"]').click()`);
-check(await run(`document.querySelector("#subject").nextElementSibling.htmlFor === "category"`),
+check(await run(`document.querySelector("#subject").nextElementSibling.id === "category-label"
+  && !document.querySelector("#subject").textContent.includes("No subject") && !document.querySelector("#category").textContent.includes("Uncategorized")`),
   "Subject appears immediately above Category");
 await run(`pomodoro.timer.settings.auto_break = true;
-  document.querySelector("#subject").value = pomodoro.timer.data.subjects[0].id;
-  document.querySelector("#subject").dispatchEvent(new Event("change"));
-  document.querySelector("#category").value = "1"; document.querySelector("#category").dispatchEvent(new Event("change"))`);
+  document.querySelector('#subject [data-pick="' + pomodoro.timer.data.subjects[0].id + '"]').click();
+  document.querySelector('#category [data-pick="1"]').click();`);
+check(await run(`document.querySelector('#category [data-pick="1"]').getAttribute("aria-checked") === "true"
+  && getComputedStyle(document.querySelector('#category [data-pick="1"]')).backgroundColor !== "rgba(0, 0, 0, 0)"`), "the chosen category pill fills with its color");
 await run(`document.querySelector('[data-action="START FOCUS"]').click()`);
 await sleep(2500);
 check(await run(`document.querySelector("#state-label").textContent`) === "Focus", "START FOCUS runs the stopwatch");
@@ -126,7 +128,7 @@ check(await run(`document.querySelector("#digits").textContent`) !== "00:00", "t
 await run(`document.querySelector("#task").value = "Chemistry"; document.querySelector("#task").dispatchEvent(new Event("input"))`);
 check(await run(`document.querySelector("#session-label").textContent`) === "Science - Exam prep - Chemistry",
   "the running timer shows the title, subject and category from the Timer page");
-await run(`document.querySelector("#category").value = "0"; document.querySelector("#category").dispatchEvent(new Event("change"))`);
+await run(`document.querySelector('#category [data-pick="0"]').click()`);
 check(await run(`document.querySelector("#session-label").textContent`) === "Science - Homework - Chemistry",
   "changing the category during focus updates that session");
 await run(`document.querySelector('[data-action="PAUSE"]').click()`);
@@ -153,8 +155,8 @@ check(await run(`(() => {
   return session.task === "Chemistry" && session.subject === pomodoro.timer.data.subjects[0].id && session.category === "0";
 })()`), "the session saves both fields from the Timer page");
 await run(`document.querySelector('[data-page="Timer"]').click()`);
-check(await run(`document.querySelector("#task").value === "" && document.querySelector("#subject").value === ""
-  && document.querySelector("#category").value === ""`), "after a focus session the Timer fields start blank");
+check(await run(`document.querySelector("#task").value === "" && !document.querySelector('.pills [aria-checked="true"]')`),
+  "after a focus session the Timer fields start blank");
 
 // Every screen renders without errors.
 for (const page of ["History", "Calendar", "Settings"]) {
@@ -259,8 +261,7 @@ await run(`document.querySelector('[data-page="Settings"]').click(); document.qu
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y: target, button: "left", buttons: 0, clickCount: 1 });
 }
 check(await run(`pomodoro.timer.data.subjects.map((s) => s.name).join(",")`) === "Art,Physics", "holding and dragging moves a subject up");
-check(await run(`[...document.querySelectorAll("#subject option, [data-list=subjects] b")].length >= 2
-  && [...document.querySelectorAll("[data-list=subjects] b")].map((b) => b.textContent).join(",") === "Art,Physics"`), "the list shows the new order");
+check(await run(`[...document.querySelectorAll("[data-list=subjects] b")].map((b) => b.textContent).join(",") === "Art,Physics"`), "the list shows the new order");
 await run(`window.confirm = () => true; document.querySelector('[data-list="subjects"] [data-delete-item]').click();`);
 await run(`window.confirm = () => true; document.querySelector('[data-list="subjects"] [data-delete-item]').click();`);
 check(await run(`pomodoro.timer.data.subjects.length === 0 && pomodoro.timer.data.sessions.every((r) => !r.subject)`),
