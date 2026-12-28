@@ -233,6 +233,21 @@ test("an ended work block can be continued, counting the gap as work or as a pau
   }
 });
 
+test("continuing folds in a work block started by mistake", () => {
+  const env = setup();
+  env.timer.command("START FOCUS", { task: "Essay" });
+  env.advance(600);
+  env.timer.command("END FOCUS");
+  env.advance(60);
+  env.timer.command("START FOCUS", { task: "Oops" });
+  env.advance(120);
+  assert.equal(env.timer.lastSession().task, "Essay");
+  assert.ok(env.timer.continueLast(true));
+  assert.equal(env.timer.data.sessions.length, 0);
+  assert.equal(env.timer.state.details.task, "Essay");
+  assert.equal(env.timer.elapsed(), 780);
+});
+
 test("weekday plans repeat Monday to Friday", () => {
   const data = { sessions: [], plans: [{ id: "p", when: "2026-12-21 09:00", repeat: "Weekdays", duration: 1200 }] };
   const days = occurrences(data, "2026-12-21", addDays("2026-12-21", 6)).map((p) => isoDate(new Date(p.start * 1000)));

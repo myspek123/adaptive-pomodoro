@@ -170,10 +170,13 @@ export class Timer {
   }
 
   lastSession(now) {
-    // The most recent work block, if it ended within the last 6 hours and nothing is running.
+    // The most recent work block, if it ended within the last 6 hours. A newer work block started
+    // by mistake may be running; continuing folds it in. Not during a break.
     now ??= this.clock();
+    const s = this.state;
+    const free = s.phase === "idle" || (s.kind === "focus" && ["running", "paused"].includes(s.phase));
     const row = this.data.sessions.at(-1);
-    return this.state.phase === "idle" && row && now - row.end <= 6 * 3600 ? row : null;
+    return free && row && now - row.end <= 6 * 3600 ? row : null;
   }
 
   continueLast(countGap) {
@@ -181,6 +184,12 @@ export class Timer {
     const now = this.clock();
     const row = this.lastSession(now);
     if (!row) return false;
+    const accidental = this.state;
+    if (accidental.kind === "focus" && accidental.phase !== "idle") {
+      // Drop the work block started by mistake; its time is the gap below.
+      this.data.credit = Math.max(0, this.data.credit - (accidental.banked ?? 0));
+      this.data.long_credit = Math.max(0, this.data.long_credit - (accidental.banked ?? 0));
+    }
     this.data.sessions.pop();
     const gap = Math.max(0, now - row.end);
     const pauses = row.pauses.map(([a, b]) => [a, b ?? row.end]);

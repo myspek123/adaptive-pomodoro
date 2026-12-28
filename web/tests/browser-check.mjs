@@ -177,6 +177,14 @@ await run(`window.__count = pomodoro.timer.data.sessions.length; window.__last =
   document.querySelector('[data-action="CONTINUE LAST"]').click()`);
 check(await run(`document.querySelector("dialog").open && document.querySelector('dialog button[value="work"]') !== null`),
   "CONTINUE LAST WORK asks whether the time since counts as work");
+await run(`document.querySelector('dialog button[value="cancel"]').click()`);
+await run(`document.querySelector('[data-page="Calendar"]').click(); document.querySelector('[data-span="Day"]').click()`);
+await sleep(300);
+await run(`document.querySelector('.timeline .block[data-edit="' + window.__last + '"]').click()`);
+check(await run(`[...document.querySelectorAll("dialog button")].some((b) => b.textContent === "Continue this work")`),
+  "editing the latest work block from the calendar offers Continue this work beside Save");
+await run(`[...document.querySelectorAll("dialog button")].find((b) => b.textContent === "Continue this work").click()`);
+check(await run(`document.querySelector('dialog button[value="now"]') !== null`), "Continue this work asks how to count the time since");
 await run(`document.querySelector('dialog button[value="now"]').click()`);
 await sleep(300);
 check(await run(`pomodoro.timer.state.phase === "running" && pomodoro.timer.state.id === window.__last

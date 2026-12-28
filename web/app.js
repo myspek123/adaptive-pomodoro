@@ -207,10 +207,12 @@ function askToContinue() {
   const row = timer.lastSession();
   if (!row) return setNotice("There is no recent work block to continue.");
   const gap = Math.max(0, Date.now() / 1000 - row.end);
+  const running = ["running", "paused"].includes(timer.state.phase);
   dialog.innerHTML = `<form method="dialog">
     <div class="row"><h2>Continue ${esc(sessionTitle(row))}</h2><span class="spacer"></span>
       <button class="btn icon" value="cancel" title="Close" aria-label="Close">✕</button></div>
     <p>It ended ${focusText(gap)} ago, at ${hhmm(row.end)}.</p>
+    ${running ? `<p>The work block you started at ${hhmm(timer.state.start)} becomes part of it.</p>` : ""}
     <div class="delete-choices">
       <button class="btn" value="work">Count those ${focusText(gap)} as work</button>
       <button class="btn" value="now">Continue from now</button>
@@ -224,7 +226,7 @@ function askToContinue() {
     if (ui.page === "Timer") timerView();
     else navigate("Timer");
   });
-  dialog.showModal();
+  if (!dialog.open) dialog.showModal();
 }
 
 function askAboutBreakTime() {
@@ -495,7 +497,7 @@ dialog.addEventListener("click", (e) => {
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
 });
 
-function formDialog(title, fields, onSave, onDelete) {
+function formDialog(title, fields, onSave, onDelete, extra) {
   dialog.innerHTML = `<form method="dialog">
     <div class="row"><h2>${esc(title)}</h2><span class="spacer"></span>
       <button class="btn icon" value="cancel" title="Close" aria-label="Close">✕</button></div>
@@ -510,6 +512,7 @@ function formDialog(title, fields, onSave, onDelete) {
     <div class="row">
       ${onDelete ? '<button class="btn icon" value="delete" title="Delete" aria-label="Delete">🗑️</button>' : ""}
       <span class="spacer"></span>
+      ${extra ? `<button class="btn" value="extra">${esc(extra.label)}</button>` : ""}
       <button class="btn primary" value="save">Save</button>
     </div></form>`;
   const form = dialog.querySelector("form");
@@ -524,6 +527,11 @@ function formDialog(title, fields, onSave, onDelete) {
         dialog.close();
         render();
       }
+      return;
+    }
+    if (choice === "extra") {
+      event.preventDefault();
+      extra.run();
       return;
     }
     if (choice !== "save") return;
@@ -588,7 +596,8 @@ function editSession(row) {
       breaks: (row.breaks ?? []).map(([a, b]) => [a + shift, b + shift]),
     });
     return [];
-  }, () => { data().sessions.splice(data().sessions.indexOf(row), 1); });
+  }, () => { data().sessions.splice(data().sessions.indexOf(row), 1); },
+  timer.lastSession()?.id === row.id ? { label: "Continue this work", run: askToContinue } : null);
 }
 
 const WEEKDAYS = ["M", "T", "W", "T", "F", "S", "S"];
