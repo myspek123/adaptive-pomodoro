@@ -214,6 +214,25 @@ test("short breaks never reduce the long break, which unlocks after the set work
   assert.equal(env.timer.data.credit, 0);
 });
 
+test("an ended work block can be continued, counting the gap as work or as a pause", () => {
+  for (const countGap of [true, false]) {
+    const env = setup();
+    env.timer.command("START FOCUS", { task: "Essay" });
+    env.advance(600);
+    env.timer.command("END FOCUS");
+    env.advance(300);
+    assert.deepEqual(env.timer.actions(), ["START FOCUS", "CONTINUE LAST"]);
+    assert.ok(env.timer.continueLast(countGap));
+    assert.equal(env.timer.data.sessions.length, 0);
+    assert.equal(env.timer.state.details.task, "Essay");
+    assert.equal(env.timer.elapsed(), countGap ? 900 : 600);
+    env.advance(60);
+    env.timer.command("END FOCUS");
+    assert.equal(env.timer.data.sessions[0].actual, countGap ? 960 : 660);
+    assert.equal(env.timer.earnedSeconds("short"), Math.floor((countGap ? 960 : 660) / 5));
+  }
+});
+
 test("weekday plans repeat Monday to Friday", () => {
   const data = { sessions: [], plans: [{ id: "p", when: "2026-12-21 09:00", repeat: "Weekdays", duration: 1200 }] };
   const days = occurrences(data, "2026-12-21", addDays("2026-12-21", 6)).map((p) => isoDate(new Date(p.start * 1000)));

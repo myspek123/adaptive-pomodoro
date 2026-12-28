@@ -169,6 +169,32 @@ export class Timer {
     Object.assign(s, { phase: "running", resumed: at });
   }
 
+  lastSession(now) {
+    // The most recent work block, if it ended within the last 6 hours and nothing is running.
+    now ??= this.clock();
+    const row = this.data.sessions.at(-1);
+    return this.state.phase === "idle" && row && now - row.end <= 6 * 3600 ? row : null;
+  }
+
+  continueLast(countGap) {
+    // Pick an ended work block up again. The time since it ended counts as work, or as a pause.
+    const now = this.clock();
+    const row = this.lastSession(now);
+    if (!row) return false;
+    this.data.sessions.pop();
+    const gap = Math.max(0, now - row.end);
+    const pauses = row.pauses.map(([a, b]) => [a, b ?? row.end]);
+    if (!countGap && gap >= 1) pauses.push([row.end, now]);
+    const details = { task: row.task, subject: row.subject ?? "", category: row.category, plan: row.plan };
+    this.data.timer = { phase: "running", kind: "focus", id: row.id, start: row.start, planned: row.planned,
+      config: { ...this.settings }, details, parent: null, accrued: row.actual + (countGap ? gap : 0), resumed: now,
+      deadline: now + row.planned, pauses, breaks: row.breaks ?? [], banked: row.actual, extensions: row.extensions ?? 0, warned: false };
+    this.data.focus_draft = focusMetadata(details);
+    delete this.data.credit_until;
+    this.save();
+    return true;
+  }
+
   keepBreakTime(keep) {
     // After END FOCUS: keep the leftover break time for the next focus, or clear it.
     if (keep) this.data.credit_until = this.clock() + 3600;
@@ -371,7 +397,7 @@ export class Timer {
     // A short break when earned; the long break only once enough work has built up.
     const breaks = ["short", "long"].filter((k) => this.settings.earned_breaks && this.earnedSeconds(k) >= 1
       && (k === "short" || this.longWorkLeft() === 0)).map((k) => `TAKE ${k.toUpperCase()} BREAK`);
-    if (phase === "idle") return ["START FOCUS"];
+    if (phase === "idle") return ["START FOCUS", ...(this.lastSession() ? ["CONTINUE LAST"] : [])];
     if (phase === "countdown") return ["CANCEL COUNTDOWN"];
     if (kind === "focus" && phase === "break") return ["END BREAK", "END FOCUS"];
     if (kind === "focus") {

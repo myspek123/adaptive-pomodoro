@@ -173,6 +173,20 @@ check(await run(`(() => {
 await run(`document.querySelector('[data-page="Timer"]').click()`);
 check(await run(`document.querySelector("#task").value === "" && !document.querySelector(".picker-button .tag")`),
   "after a focus session the Timer fields start blank");
+await run(`window.__count = pomodoro.timer.data.sessions.length; window.__last = pomodoro.timer.data.sessions.at(-1).id;
+  document.querySelector('[data-action="CONTINUE LAST"]').click()`);
+check(await run(`document.querySelector("dialog").open && document.querySelector('dialog button[value="work"]') !== null`),
+  "CONTINUE LAST WORK asks whether the time since counts as work");
+await run(`document.querySelector('dialog button[value="now"]').click()`);
+await sleep(300);
+check(await run(`pomodoro.timer.state.phase === "running" && pomodoro.timer.state.id === window.__last
+  && pomodoro.timer.data.sessions.length === window.__count - 1 && document.querySelector("#task").value === "Chemistry"`),
+  "Continue from now picks the same work block up again");
+await run(`document.querySelector('[data-action="END FOCUS"]').click()`);
+await sleep(300);
+await run(`if (document.querySelector("dialog").open) document.querySelector('dialog button[value="clear"]').click()`);
+check(await run(`pomodoro.timer.data.sessions.length === window.__count && pomodoro.timer.data.sessions.at(-1).id === window.__last`),
+  "ending it again saves it back as one work block");
 
 // Every screen renders without errors.
 for (const page of ["Calendar", "Settings"]) {
@@ -260,7 +274,8 @@ await run(`document.querySelector('[data-page="Settings"]').click()`);
 await run(`document.querySelector('[data-section="Appearance"]').click()`);
 await run(`document.querySelector('[data-template="Paper"]').click()`);
 check(await run(`getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()`) === "#ece7dd", "a template applies immediately");
-check(await run(`document.querySelector(".footer-save").hidden && document.querySelectorAll('[data-look="digits"] option').length >= 8`),
+check(await run(`document.querySelector(".footer-save").hidden && document.querySelectorAll('[data-look="digits"] option').length >= 8
+  && document.querySelector('input[data-look="pause"]') !== null`),
   "Appearance has no Save button and offers more timer digit fonts");
 await run(`{ const s = document.querySelector('[data-look="size"]'); s.value = "Large"; s.dispatchEvent(new Event("input", { bubbles: true })); }`);
 check(await run(`getComputedStyle(document.documentElement).fontSize`) === "18px", "text size changes immediately");

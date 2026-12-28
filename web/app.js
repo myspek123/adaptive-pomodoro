@@ -38,8 +38,7 @@ const THEMES = {
   Heather: look("#e7e2e5", "#f1eef0", "#d5ccd2", "#363139", "#6e6670", "#7a6386", "#7f9478", "Book", "Medium", "Soft", "Same as text"),
   Linen: look("#e8e3da", "#f1ede6", "#d3cbbd", "#3a352f", "#736b60", "#8a5c43", "#5d7686", "Classic", "Medium", "Soft", "Same as text"),
 };
-const LOOK_KEYS = ["bg", "panel", "line", "ink", "muted", "focus", "break"];
-const PAUSED = "#e4c078";
+const LOOK_KEYS = ["bg", "panel", "line", "ink", "muted", "focus", "break", "pause"];
 const PAGES = ["Timer", "Calendar", "Settings"];
 const PRIMARY = ["START FOCUS", "PAUSE", "RESUME", "START BREAK"];
 
@@ -118,7 +117,7 @@ function sessionTitle(row) {
 
 function currentLook() {
   // The chosen template, with any colors or styles the user changed on top.
-  return { ...(THEMES[settings().theme] ?? THEMES.Paper), ...(settings().look ?? {}) };
+  return { pause: "#d4a95c", ...(THEMES[settings().theme] ?? THEMES.Paper), ...(settings().look ?? {}) };
 }
 
 function inkOn(hex) {
@@ -194,6 +193,7 @@ document.addEventListener("keydown", (e) => {
 
 function command(action, details) {
   unlockAudio();
+  if (action === "CONTINUE LAST") return askToContinue();
   if (action === "START FOCUS" && "Notification" in window && Notification.permission === "default") {
     Notification.requestPermission();
   }
@@ -201,6 +201,30 @@ function command(action, details) {
   keepAwake();
   if (ui.page === "Timer") timerView();
   if (action === "END FOCUS" && timer.earnedSeconds("short") >= 60) askAboutBreakTime();
+}
+
+function askToContinue() {
+  const row = timer.lastSession();
+  if (!row) return setNotice("There is no recent work block to continue.");
+  const gap = Math.max(0, Date.now() / 1000 - row.end);
+  dialog.innerHTML = `<form method="dialog">
+    <div class="row"><h2>Continue ${esc(sessionTitle(row))}</h2><span class="spacer"></span>
+      <button class="btn icon" value="cancel" title="Close" aria-label="Close">✕</button></div>
+    <p>It ended ${focusText(gap)} ago, at ${hhmm(row.end)}.</p>
+    <div class="delete-choices">
+      <button class="btn" value="work">Count those ${focusText(gap)} as work</button>
+      <button class="btn" value="now">Continue from now</button>
+    </div></form>`;
+  dialog.querySelector("form").addEventListener("submit", (event) => {
+    const choice = event.submitter?.value;
+    if (!["work", "now"].includes(choice)) return;
+    timer.continueLast(choice === "work");
+    keepAwake();
+    setNotice("Work continues.");
+    if (ui.page === "Timer") timerView();
+    else navigate("Timer");
+  });
+  dialog.showModal();
 }
 
 function askAboutBreakTime() {
@@ -343,9 +367,9 @@ function paintTimer() {
   const digits = document.getElementById("digits");
   digits.textContent = clock(seconds);
   digits.classList.toggle("with-hours", seconds >= 3600);
-  const color = s.phase === "paused" ? PAUSED : kind === "focus" && !onBreak ? "var(--focus)" : "var(--break)";
+  const color = s.phase === "paused" ? "var(--pause)" : kind === "focus" && !onBreak ? "var(--focus)" : "var(--break)";
   card.style.setProperty("--state", color);
-  const solid = s.phase === "paused" ? PAUSED : currentLook()[kind === "focus" && !onBreak ? "focus" : "break"];
+  const solid = currentLook()[s.phase === "paused" ? "pause" : kind === "focus" && !onBreak ? "focus" : "break"];
   card.style.setProperty("--on-state", inkOn(solid));
   const planned = onBreak ? s.brk.deadline - s.brk.start : (s.planned ?? settings().focus) + (s.extensions ?? 0);
   const progress = document.getElementById("progress");
@@ -365,7 +389,7 @@ function paintTimer() {
   ui.signature = signature;
   document.getElementById("state-label").textContent = label;
   document.getElementById("actions").innerHTML = actions.map((a) =>
-    `<button class="btn action" data-action="${a}">${a === "TAKE SHORT BREAK" ? "TAKE BREAK" : a.replace("FOCUS", "WORK")}</button>`).join("");
+    `<button class="btn action" data-action="${a}">${{ "TAKE SHORT BREAK": "TAKE BREAK", "CONTINUE LAST": "CONTINUE LAST WORK" }[a] ?? a.replace("FOCUS", "WORK")}</button>`).join("");
   const named = details.task || details.subject || details.category;
   document.getElementById("session-label").textContent = kind === "focus" && named ? sessionTitle(details) : "";
 }
@@ -403,6 +427,7 @@ function historyView(target) {
 }
 
 function editFromList(e) {
+  if (e.target.closest("[data-continue]")) return askToContinue();
   const id = e.target.closest("[data-edit]")?.dataset.edit;
   if (id) openSession(id);
 }
@@ -441,6 +466,7 @@ function sessionCard(row) {
       <div><span class="swatch" style="background:${esc(rowColor(row))}"></span>${fullDate(day)} · ${status}</div>
       <div class="muted">${hhmm(row.start)} to ${end} · ${focusText(row.actual)} worked · ${focusText(row.break_seconds)} break</div>
     </div>
+    ${!row.live && timer.lastSession()?.id === row.id ? `<button class="btn icon" data-continue title="Continue this work block" aria-label="Continue this work block">▶</button>` : ""}
     ${row.live ? "" : `<button class="btn icon" data-edit="${esc(row.id)}" title="Edit session" aria-label="Edit session">✏️</button>`}
   </div>`;
 }
@@ -1395,7 +1421,7 @@ function appearanceHtml() {
       <div class="chips"><span style="background:${t.focus}"></span><span style="background:${t.break}"></span><span style="background:${t.panel}"></span></div></button>`).join("")}</div>
     ${line("Text size", select("size", SIZES))}${line("Font", select("font", FONTS))}${line("Timer digits", select("digits", DIGITS))}
     ${line("Corners", select("corners", CORNERS))}
-    ${color("focus", "Work color")}${color("break", "Break color")}${color("bg", "Background")}${color("panel", "Panels")}
+    ${color("focus", "Work color")}${color("break", "Break color")}${color("pause", "Pause color")}${color("bg", "Background")}${color("panel", "Panels")}
     ${color("line", "Lines and buttons")}${color("ink", "Text")}${color("muted", "Secondary text")}
     <div class="row" style="margin-top:8px"><button type="button" class="btn" data-reset-look>Undo my changes to ${esc(s.theme)}</button></div>`;
 }
