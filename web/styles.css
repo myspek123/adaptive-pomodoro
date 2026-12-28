@@ -1,4 +1,4 @@
-﻿:root {
+:root {
   --bg: #19192b; --panel: #24243c; --line: #383956; --ink: #f7f4ff; --muted: #c5c2dd;
   --focus: #c5ee89; --break: #acaeff; --paused: #e4c078; --field: #858a9d; --dark-ink: #171822;
   font-family: "Segoe UI", system-ui, sans-serif;
@@ -235,3 +235,6 @@ dialog h2 { margin: 0; }
 .tile { transition: background-color .15s, transform .15s; }
 .tile:hover { background-color: color-mix(in srgb, var(--focus) 22%, var(--panel)) !important; }
 .tile.worked .m { color: var(--ink); font-weight: 600; }
+
+.history-day { font-size: 15px; color: var(--muted); margin: 14px 0 6px; font-weight: 600; }
+#day-history { margin-top: 18px; }

@@ -1,4 +1,4 @@
-// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
+﻿// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
 // Usage: node tests/browser-check.mjs <app url> <screenshot folder>
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -94,7 +94,7 @@ await sleep(2500);
 
 check(await run(`document.querySelector("#nav").textContent.includes("Settings")`), "navigation shows every screen");
 check(await run(`getComputedStyle(document.querySelector("#menu-toggle")).display === "none"
-  && [...document.querySelectorAll("#nav .screen-link")].map((tab) => tab.textContent).join(",") === "Timer,Calendar,History,Settings"`),
+  && [...document.querySelectorAll("#nav .screen-link")].map((tab) => tab.textContent).join(",") === "Timer,Calendar,Settings"`),
   "desktop shows the four requested tabs in order");
 check(await run(`pomodoro.timer.settings.short_work === 25 && pomodoro.timer.settings.long_earn === 10`), "old ratio settings became minute pairs");
 check(await run(`document.querySelector(".streak-number").textContent.trim()`) === "3 days", "streak counts the three sample days");
@@ -103,7 +103,7 @@ await shot("1-timer");
 // Timer: start, pause, resume, end with automatic break.
 await run(`document.querySelector('[data-page="Settings"]').click();`);
 check(await run(`[...document.querySelectorAll(".sections [data-section]")].map((b) => b.textContent).join(",")`)
-  === "Timer,Subjects & categories,Appearance,Alerts,Goals,Insights,Data", "Settings sections are in the requested order");
+  === "Timer,Subjects & categories,Appearance,Alerts,Goals,History,Insights,Data", "Settings sections are in the requested order");
 await run(`document.querySelector('[data-section="Data"]').click();`);
 check(await run(`!document.querySelector("#settings-tool [data-list]")`), "Data no longer holds subjects and categories");
 await run(`document.querySelector('[data-section="Subjects & categories"]').click();
@@ -165,7 +165,7 @@ check(await run(`document.querySelector("#task").value === "" && !document.query
   "after a focus session the Timer fields start blank");
 
 // Every screen renders without errors.
-for (const page of ["History", "Calendar", "Settings"]) {
+for (const page of ["Calendar", "Settings"]) {
   await run(`document.querySelector('[data-page="${page}"]').click()`);
   await sleep(250);
   check(await run(`document.querySelector("#main").children.length > 0`), `${page} renders`);
@@ -185,7 +185,7 @@ await run(`document.querySelector('[data-section="Subjects & categories"]').clic
   const color = panel.querySelector('input[type="color"]'); color.value = "#ff0000"; color.dispatchEvent(new Event("change", { bubbles: true }));
   panel.querySelector('[data-item] b').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
   document.querySelector("#f-name").value = "Physics"; document.querySelector('dialog button[value="save"]').click();
-  document.querySelector('[data-page="History"]').click();`);
+  document.querySelector('[data-section="History"]').click();`);
 check(await run(`pomodoro.timer.data.subjects[0].color`) === "#ff0000", "a subject's color changes from Data");
 check(await run(`[...document.querySelectorAll("#list .title")].some((t) => t.textContent === "Physics - Homework - Chemistry")`),
   "History titles read Subject - Category - Task, and renaming a subject updates them");
@@ -228,6 +228,8 @@ await shot("4-day");
 await run(`document.querySelector('[data-span="Week"]').click()`);
 await sleep(300);
 check(await run(`document.querySelectorAll(".timeline .day-head").length`) === 7, "Week view shows 7 days");
+check(await run(`document.querySelectorAll("#day-history .history-day").length >= 1 && document.querySelectorAll("#day-history .card").length >= 2`),
+  "Week view lists its history under the calendar, separated by day");
 await shot("5-week");
 await run(`document.querySelector(".timeline .block").click()`);
 check(await run(`document.querySelector("dialog").open`), "clicking a block opens the session editor");
@@ -250,6 +252,11 @@ await run(`document.querySelector('[data-page="Settings"]').click(); document.qu
 check(await run(`!pomodoro.timer.settings.look || !Object.keys(pomodoro.timer.settings.look).length`), "picking a template clears the custom changes");
 await run(`document.querySelector('[data-page="Calendar"]').click(); document.querySelector('[data-span="Month"]').click()`);
 check(await run(`!document.querySelector("#cal-body").textContent.includes("No focus")`), "empty Month days show nothing");
+check(await run(`!document.querySelector(".month").textContent.includes("planned") && document.querySelector(".tile.planned") !== null
+  && document.querySelector(".tile.worked") !== null`), "Month colors worked and planned days instead of writing planned");
+check(await run(`document.querySelector("#cal-body").textContent.includes("Activities")
+  && [...document.querySelectorAll("#cal-body .history-day")].map((h) => h.textContent).join(",").includes("By category")`),
+  "Month shows Activities grouped by subject, category and activity");
 await run(`document.querySelector('[data-span="Day"]').click(); document.querySelector('[data-page="Timer"]').click();
   document.querySelector('[data-page="Calendar"]').click();`);
 check(await run(`document.querySelector('[data-span="Month"]').getAttribute("aria-pressed")`) === "true", "Calendar always opens on Month");

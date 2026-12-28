@@ -31,7 +31,7 @@ const THEMES = {
 };
 const LOOK_KEYS = ["bg", "panel", "line", "ink", "muted", "focus", "break"];
 const PAUSED = "#e4c078";
-const PAGES = ["Timer", "Calendar", "History", "Settings"];
+const PAGES = ["Timer", "Calendar", "Settings"];
 const PRIMARY = ["START FOCUS", "PAUSE", "RESUME", "START BREAK"];
 
 const store = {
@@ -39,7 +39,7 @@ const store = {
   save: (data) => localStorage.setItem(KEY, JSON.stringify(data)),
 };
 const savedPage = sessionStorage.getItem("page");
-const savedSettingsTool = ["Insights", "Data"].find((page) => page === savedPage);
+const savedSettingsTool = ["History", "Insights", "Data"].find((page) => page === savedPage);
 const ui = {
   page: savedSettingsTool ? "Settings" : PAGES.includes(savedPage) ? savedPage : "Timer",
   span: "Month", day: today(), section: savedSettingsTool ?? "Timer",
@@ -142,7 +142,7 @@ function render() {
   nav.innerHTML = PAGES.map((p) =>
     `<button class="screen-link" data-page="${p}"${p === ui.page ? ' aria-current="page"' : ""}>${p}</button>`).join("");
   main.innerHTML = "";
-  ({ Timer: timerView, Calendar: calendarView, History: historyView, Settings: settingsView })[ui.page]();
+  ({ Timer: timerView, Calendar: calendarView, Settings: settingsView })[ui.page]();
 }
 
 nav.addEventListener("click", (e) => {
@@ -355,14 +355,34 @@ document.addEventListener("visibilitychange", () => {
 
 // ---------- history ----------
 
-function historyView() {
+function historyView(target) {
   const rows = [...data().sessions].sort((a, b) => b.start - a.start);
-  main.innerHTML = `<h1>Session history</h1>${rows.length ? "" : '<p class="muted">Your focus sessions will appear here.</p>'}
+  target.innerHTML = `<h2>History</h2>${rows.length ? "" : '<p class="muted">No focus sessions yet.</p>'}
     <div id="list">${rows.map(sessionCard).join("")}</div>`;
-  main.querySelector("#list").addEventListener("click", (e) => {
-    const id = e.target.closest("[data-edit]")?.dataset.edit;
-    if (id) editSession(data().sessions.find((r) => r.id === id));
-  });
+  target.querySelector("#list").addEventListener("click", editFromList);
+}
+
+function editFromList(e) {
+  const id = e.target.closest("[data-edit]")?.dataset.edit;
+  if (id) editSession(data().sessions.find((r) => r.id === id));
+}
+
+function sessionsOn(day) {
+  // A calendar day runs 07:00 to 07:00, the same as the Day view.
+  const [begin, finish] = dayWindow(day);
+  return data().sessions.filter((r) => r.start >= begin && r.start < finish).sort((a, b) => a.start - b.start);
+}
+
+function dayHistory(days) {
+  // Under Day and Week: the sessions of each day, newest day first in a week.
+  const label = (day) => `${parseDay(day).toLocaleString("en-GB", { weekday: "long" })} ${fullDate(day)}`;
+  if (days.length === 1) {
+    const rows = sessionsOn(days[0]);
+    return `<h2>History</h2>${rows.length ? rows.map(sessionCard).join("") : '<p class="muted">No focus sessions this day.</p>'}`;
+  }
+  const groups = days.map((day) => [day, sessionsOn(day)]).filter(([, rows]) => rows.length).reverse();
+  return `<h2>History</h2>${groups.length ? groups.map(([day, rows]) =>
+    `<h3 class="history-day">${label(day)}</h3>${rows.map(sessionCard).join("")}`).join("") : '<p class="muted">No focus sessions this week.</p>'}`;
 }
 
 function sessionCard(row) {
@@ -586,44 +606,53 @@ function monthView() {
   const last = addDays(first, count - 1);
   const totals = dailyTotals(data().sessions);
   const plans = occurrences(data(), first, last).sort((a, b) => a.start - b.start);
-  const panel = currentLook().panel;
+  const upcoming = occurrences(data(), today(), addDays(today(), 6))
+    .filter((p) => !p.done && p.start + p.duration >= Date.now() / 1000).sort((a, b) => a.start - b.start);
   const offset = (parseDay(first).getDay() + 6) % 7;
   const tiles = Array.from({ length: count }, (_, n) => {
     const day = addDays(first, n);
     const seconds = totals[day] ?? 0;
     const share = Math.min(1, seconds / (settings().daily * 60));
-    const color = seconds ? `color-mix(in srgb, var(--focus) ${Math.round(12 + 20 * share)}%, var(--panel))` : "var(--panel)";
-    const scheduled = plans.filter((p) => localDay(p.start) === day).length;
+    const scheduled = day >= today() && plans.some((p) => localDay(p.start) === day && !p.done);
+    const color = seconds ? `color-mix(in srgb, #6fbf73 ${Math.round(18 + 22 * share)}%, var(--panel))`
+      : scheduled ? "color-mix(in srgb, #e06c6c 20%, var(--panel))" : "var(--panel)";
     const rest = data().rests.includes(day) ? '<span class="muted" style="float:right;font-size:14px">Rest</span>' : "";
-    return `<div class="tile ${day === today() ? "today" : ""} ${seconds ? "worked" : ""}" data-day="${day}" style="background:${color};${n === 0 ? `grid-column-start:${offset + 1}` : ""}">
+    return `<div class="tile ${day === today() ? "today" : ""} ${seconds ? "worked" : ""} ${scheduled && !seconds ? "planned" : ""}" data-day="${day}"
+      title="${seconds ? `${focusText(seconds)} focused` : scheduled ? "Planned" : ""}" style="background:${color};${n === 0 ? `grid-column-start:${offset + 1}` : ""}">
       <div class="n">${n + 1}${rest}</div>
-      ${seconds ? `<div class="m">${focusText(seconds)}</div>` : ""}
-      ${scheduled ? `<div class="m muted">${scheduled} planned</div>` : ""}</div>`;
+      ${seconds ? `<div class="m">${focusText(seconds)}</div>` : ""}</div>`;
   }).join("");
-  const activities = new Map();
+  // Month history: focus time grouped by subject, by category and by activity.
+  const bySubject = new Map();
+  const byCategory = new Map();
+  const byActivity = new Map();
+  const add = (map, key, seconds) => map.set(key, (map.get(key) ?? 0) + seconds);
   for (const row of data().sessions) {
     const seconds = Object.entries(dailyTotals([row])).filter(([day]) => day >= first && day <= last)
       .reduce((sum, [, v]) => sum + v, 0);
     if (!seconds) continue;
-    const keyName = JSON.stringify([row.task || "Untitled focus", row.category]);
-    activities.set(keyName, (activities.get(keyName) ?? 0) + seconds);
+    if (row.subject) add(bySubject, row.subject, seconds);
+    if (row.category) add(byCategory, row.category, seconds);
+    add(byActivity, sessionTitle(row), seconds);
   }
+  const subjectRow = (id) => data().subjects.find((s) => s.id === id) ?? { name: "Deleted subject", color: currentLook().muted };
+  const group = (title, map, item) => map.size ? `<h3 class="history-day">${title}</h3>${[...map].sort((a, b) => b[1] - a[1]).map(([key, seconds]) =>
+    `<div class="card"><div class="grow">${item(key)}</div><b>${focusText(seconds)}</b></div>`).join("")}` : "";
+  const history = group("By subject", bySubject, (id) => tag(subjectRow(id)))
+    + group("By category", byCategory, (id) => tag(categoryRow(id)))
+    + group("By activity", byActivity, (title) => esc(title));
   document.getElementById("cal-body").innerHTML = `<div class="month">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => `<div class="head">${w}</div>`).join("")}${tiles}</div>
     <h2>Planned blocks</h2>
-    ${plans.length ? plans.map(planCard).join("") : '<p class="muted">No focus blocks scheduled.</p>'}
-    <h2>Time by activity</h2>
-    ${activities.size ? [...activities].sort((a, b) => b[1] - a[1]).map(([k, seconds]) => {
-      const [task, category] = JSON.parse(k);
-      const cat = categoryRow(category);
-      return `<div class="card"><div class="grow"><span class="swatch" style="background:${esc(cat.color)}"></span>${esc(task)} · ${esc(cat.name)}</div><b>${focusText(seconds)}</b></div>`;
-    }).join("") : '<p class="muted">No focus time this month.</p>'}`;
+    ${upcoming.length ? upcoming.map(planCard).join("") : '<p class="muted">Nothing planned for the next 7 days.</p>'}
+    <h2>Activities</h2>
+    ${history || '<p class="muted">No focus time this month.</p>'}`;
   document.getElementById("cal-body").addEventListener("click", (e) => {
     const day = e.target.closest("[data-day]")?.dataset.day;
     if (day) openDay(day);
     const planId = e.target.closest("[data-plan-edit]")?.dataset.planEdit;
     if (planId) editPlan(data().plans.find((p) => p.id === planId));
     const start = e.target.closest("[data-plan-start]")?.dataset.planStart;
-    if (start) startPlan(plans.find((p) => p.key === start));
+    if (start) startPlan(upcoming.find((p) => p.key === start));
   });
 }
 
@@ -660,7 +689,9 @@ function timeline(days) {
         <span><span class="box" style="background:var(--focus);border-color:var(--focus)"></span>Focus ${focusText(totals.focus)}</span>
         <span class="${totals.break ? "" : "zero-total"}"><span class="box" style="border-color:var(--break)"></span>Break ${focusText(totals.break)}</span>
       </div>
-    <div class="timeline" id="timeline"></div>`;
+    <div class="timeline" id="timeline"></div>
+    <div id="day-history">${dayHistory(days)}</div>`;
+  body.querySelector("#day-history").addEventListener("click", editFromList);
   const box = document.getElementById("timeline");
   const draw = () => drawTimeline(box, days, windows, blocks, plans);
   draw();
@@ -1084,8 +1115,8 @@ function settingsView() {
     Goals: number("daily", "Daily streak goal (hours:minutes)", `${Math.floor(s.daily / 60)}:${pad(s.daily % 60)}`)
       + number("weekly", "Weekly focus goal (minutes)") + number("reminder", "Daily goal reminder (hour)"),
   };
-  const tools = { "Subjects & categories": listsView, Insights: insightsView, Data: dataView };
-  const order = ["Timer", "Subjects & categories", "Appearance", "Alerts", "Goals", "Insights", "Data"];
+  const tools = { "Subjects & categories": listsView, History: historyView, Insights: insightsView, Data: dataView };
+  const order = ["Timer", "Subjects & categories", "Appearance", "Alerts", "Goals", "History", "Insights", "Data"];
   main.innerHTML = `<h1>Settings</h1><div class="settings">
     <nav class="sections" aria-label="Settings">${order.map((n) =>
       `<button data-section="${n}">${n}</button>`).join("")}</nav>
