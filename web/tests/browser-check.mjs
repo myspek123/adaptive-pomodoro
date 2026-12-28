@@ -180,7 +180,7 @@ check(await run(`document.querySelector("dialog").open && document.querySelector
 await run(`document.querySelector('dialog button[value="cancel"]').click()`);
 await run(`document.querySelector('[data-page="Calendar"]').click(); document.querySelector('[data-span="Day"]').click()`);
 await sleep(300);
-await run(`document.querySelector('.timeline .block[data-edit="' + window.__last + '"]').click()`);
+await run(`document.querySelector('.timeline .block[data-edit="' + window.__last + '"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
 check(await run(`[...document.querySelectorAll("dialog button")].some((b) => b.textContent === "Continue this work")`),
   "editing the latest work block from the calendar offers Continue this work beside Save");
 await run(`[...document.querySelectorAll("dialog button")].find((b) => b.textContent === "Continue this work").click()`);
@@ -225,6 +225,9 @@ await run(`document.querySelector('[data-section="Subjects & categories"]').clic
 check(await run(`pomodoro.timer.data.subjects[0].color`) === "#ff0000", "a subject's color changes from Data");
 check(await run(`[...document.querySelectorAll("#list .title")].some((t) => t.textContent === "Physics - Homework - Chemistry")`),
   "History titles read Subject - Category - Task, and renaming a subject updates them");
+await run(`document.querySelector("#list .card .muted").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+check(await run(`document.querySelector("dialog").open && document.querySelector("#f-task") !== null`), "double-clicking anywhere on a History card opens its editor");
+await run(`document.querySelector('dialog button[value="cancel"]').click()`);
 
 // Calendar day and week.
 await run(`document.querySelector('[data-page="Calendar"]').click()`);
@@ -267,7 +270,10 @@ check(await run(`document.querySelectorAll(".timeline .day-head").length`) === 7
 check(await run(`document.querySelectorAll("#day-history .history-day").length >= 1 && document.querySelectorAll("#day-history .card").length >= 2`),
   "Week view lists its history under the calendar, separated by day");
 await shot("5-week");
-await run(`document.querySelector(".timeline .block").click()`);
+check(await run(`(() => { document.querySelector(".timeline .block").click(); return !document.querySelector("dialog").open; })()`),
+  "a single click on a calendar block does not open the editor");
+check(await run(`!document.body.textContent.includes("✏️")`), "no pencil buttons anywhere");
+await run(`document.querySelector(".timeline .block").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
 check(await run(`document.querySelector("dialog").open && document.querySelector("#f-subject .picker-button") !== null
   && !document.querySelector("dialog").textContent.includes("Focus quality") && !document.querySelector("#f-status")`),
   "the session editor uses the colored dropdowns and has no status or rating");
@@ -330,13 +336,13 @@ check(await run(`!document.querySelector("dialog").open &&getComputedStyle(docum
   // Deleting single repeats, like Google Calendar.
   const count = () => run(`document.querySelectorAll('[data-plan-edit^="p1/"]').length`);
   const before = await count();
-  await run(`document.querySelectorAll('[data-plan-edit^="p1/"]')[1].click()`);
+  await run(`document.querySelectorAll('[data-plan-edit^="p1/"]')[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
   await run(`document.querySelector('dialog button[value="delete"]').click()`);
   check(await run(`[...document.querySelectorAll("dialog .delete-choices button")].map((b) => b.textContent).join(",")`)
     === "This one only,This and all after,All of them", "deleting a repeating block asks how much to delete");
   await run(`document.querySelector('dialog button[value="one"]').click()`);
   check(await count() === before - 1 && await run(`pomodoro.timer.data.plans.some((p) => p.id === "p1")`), "This one only removes just that day");
-  await run(`document.querySelectorAll('[data-plan-edit^="p1/"]')[1].click(); document.querySelector('dialog button[value="delete"]').click();
+  await run(`document.querySelectorAll('[data-plan-edit^="p1/"]')[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); document.querySelector('dialog button[value="delete"]').click();
     document.querySelector('dialog button[value="after"]').click();`);
   check(await count() === 1, "This and all after keeps only the earlier repeats");
 }

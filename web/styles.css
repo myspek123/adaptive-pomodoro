@@ -265,3 +265,6 @@ html.modal-open, html.modal-open body { overflow: hidden; }
 .tile { border: 1px solid var(--line); }
 .tile.today { border: 2px solid var(--focus); }
 .footer-save[hidden] { display: none; }
+
+.card.editable { cursor: pointer; user-select: none; }
+.card.editable:hover { border-color: var(--muted); }

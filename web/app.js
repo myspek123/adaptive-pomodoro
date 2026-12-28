@@ -425,13 +425,17 @@ function historyView(target) {
   const rows = [...data().sessions].sort((a, b) => b.start - a.start);
   target.innerHTML = `<h2>History</h2>${rows.length ? "" : '<p class="muted">No work sessions yet.</p>'}
     <div id="list">${rows.map(sessionCard).join("")}</div>`;
-  target.querySelector("#list").addEventListener("click", editFromList);
+  bindSessionList(target.querySelector("#list"));
 }
 
-function editFromList(e) {
-  if (e.target.closest("[data-continue]")) return askToContinue();
-  const id = e.target.closest("[data-edit]")?.dataset.edit;
-  if (id) openSession(id);
+function bindSessionList(list) {
+  // Double-click anywhere on a card to edit it. No pencil buttons.
+  list.addEventListener("click", (e) => { if (e.target.closest("[data-continue]")) askToContinue(); });
+  list.addEventListener("dblclick", (e) => {
+    if (e.target.closest("button")) return;
+    const id = e.target.closest("[data-edit]")?.dataset.edit;
+    if (id) openSession(id);
+  });
 }
 
 function openSession(id) {
@@ -462,14 +466,13 @@ function sessionCard(row) {
   const day = localDay(row.start);
   const end = row.live ? "now" : localDay(row.end) === day ? hhmm(row.end) : `${fullDate(localDay(row.end))} ${hhmm(row.end)}`;
   const status = row.live ? "In progress" : row.status[0].toUpperCase() + row.status.slice(1);
-  return `<div class="card">
+  return `<div class="card editable" ${row.live ? "" : `data-edit="${esc(row.id)}" title="Double-click to edit"`}>
     <div class="grow">
       <div class="title">${esc(sessionTitle(row))}</div>
       <div><span class="swatch" style="background:${esc(rowColor(row))}"></span>${fullDate(day)} · ${status}</div>
       <div class="muted">${hhmm(row.start)} to ${end} · ${focusText(row.actual)} worked · ${focusText(row.break_seconds)} break</div>
     </div>
     ${!row.live && timer.lastSession()?.id === row.id ? `<button class="btn icon" data-continue title="Continue this work block" aria-label="Continue this work block">▶</button>` : ""}
-    ${row.live ? "" : `<button class="btn icon" data-edit="${esc(row.id)}" title="Edit session" aria-label="Edit session">✏️</button>`}
   </div>`;
 }
 
@@ -873,10 +876,13 @@ function monthView() {
   document.getElementById("cal-body").addEventListener("click", (e) => {
     const day = e.target.closest("[data-day]")?.dataset.day;
     if (day) openDay(day);
-    const planKey = e.target.closest("[data-plan-edit]")?.dataset.planEdit;
-    if (planKey) openPlan(planKey);
     const start = e.target.closest("[data-plan-start]")?.dataset.planStart;
     if (start) startPlan(upcoming.find((p) => p.key === start));
+  });
+  document.getElementById("cal-body").addEventListener("dblclick", (e) => {
+    if (e.target.closest("button")) return;
+    const planKey = e.target.closest("[data-plan-edit]")?.dataset.planEdit;
+    if (planKey) openPlan(planKey);
   });
 }
 
@@ -885,11 +891,10 @@ function planCard(plan) {
   const missed = plan.start + plan.duration < Date.now() / 1000;
   const rest = data().rests.includes(localDay(plan.start));
   const status = plan.done ? "Completed" : rest ? "Rest day" : missed ? "Missed" : "Planned";
-  return `<div class="card"><div class="grow">
-    <div class="title">${esc(plan.task || "Work block")}</div>
+  return `<div class="card editable" data-plan-edit="${esc(plan.key)}" title="Double-click to edit"><div class="grow">
+    <div class="title">${esc(sessionTitle(plan))}</div>
     <div><span class="swatch" style="background:${esc(cat.color)}"></span>${fullDate(localDay(plan.start))} ${hhmm(plan.start)} · ${focusText(plan.duration)} · ${esc(cat.name)} · ${status}</div></div>
-    ${plan.done ? "" : `<button class="btn" data-plan-start="${esc(plan.key)}">START WORK</button>`}
-    <button class="btn icon" data-plan-edit="${esc(plan.key)}" title="${plan.repeat === "Once" ? "Edit" : "Edit series"}" aria-label="Edit">✏️</button></div>`;
+    ${plan.done ? "" : `<button class="btn" data-plan-start="${esc(plan.key)}">START WORK</button>`}</div>`;
 }
 
 function startPlan(plan) {
@@ -915,7 +920,7 @@ function timeline(days) {
       </div>
     <div class="timeline" id="timeline"></div>
     <div id="day-history">${dayHistory(days)}</div>`;
-  body.querySelector("#day-history").addEventListener("click", editFromList);
+  bindSessionList(body.querySelector("#day-history"));
   const box = document.getElementById("timeline");
   const draw = () => drawTimeline(box, days, windows, blocks, plans);
   draw();
@@ -1055,11 +1060,14 @@ function drawTimeline(box, days, windows, blocks, plans) {
     }
   });
   box.innerHTML = parts.join("");
-  box.onclick = (e) => {
+  box.ondblclick = (e) => {
     const edit = e.target.closest("[data-edit]")?.dataset.edit;
     if (edit) return openSession(edit);
     const planKey = e.target.closest("[data-plan-edit]")?.dataset.planEdit;
     if (planKey) return openPlan(planKey);
+  };
+  box.onclick = (e) => {
+    if (e.target.closest("[data-edit], [data-plan-edit]")) return;
     const day = e.target.closest("[data-day]")?.dataset.day;
     if (day) return openDay(day);
     const rect = box.getBoundingClientRect();
