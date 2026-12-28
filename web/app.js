@@ -915,8 +915,8 @@ function drawTimeline(box, days, windows, blocks, plans) {
       const top = yOf(plan.start - begin);
       const bottom = yOf(plan.start + plan.duration - begin);
       addEvent(top, bottom, 26, (left, w, top, height) =>
-        parts.push(`<div class="plan-block" data-plan-edit="${esc(plan.key)}" title="Planned · ${esc(plan.task || "Work block")} · ${hhmm(plan.start)}"
-        style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;border-color:${esc(cat.color)};color:${esc(cat.color)}">Planned · ${esc(plan.task || "Work block")}</div>`));
+        parts.push(`<div class="plan-block" data-plan-edit="${esc(plan.key)}" title="Planned · ${esc(sessionTitle(plan))} · ${hhmm(plan.start)}"
+        style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;border-color:${esc(cat.color)};color:${esc(cat.color)}">${esc(sessionTitle(plan))}</div>`));
     }
     const sessions = new Map();
     for (const block of blocks[i]) {
@@ -940,14 +940,13 @@ function drawTimeline(box, days, windows, blocks, plans) {
     }
     for (const { row, start, end, inner } of sessions.values()) {
       const cat = categoryRow(row.category);
-      const tags = [subjectName(row.subject), cat.name].filter(Boolean).join(" · ");
+      const title = sessionTitle(row);
       const span = `${hhmm(row.start)}–${hhmm(row.end)}`;
       const detail = `${span} · ${focusText(row.actual)}`;
       addEvent(yOf(start - begin), yOf(end - begin), 44, (left, w, displayTop, height) => {
-        parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(row.task || "Untitled work")} · ${detail} · ${esc(tags)}"
+        parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(title)} · ${detail}"
           style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;background:${esc(cat.color)}">
-          <div class="block-heading"><div class="t">${esc(row.task || "Untitled work")}</div>
-          <div class="block-category">${esc(tags)}</div></div><div class="l">${detail}</div></div>`);
+          <div class="block-heading"><div class="t">${esc(title)}</div></div><div class="l">${detail}</div></div>`);
         for (const b of inner) {
           const when = `${hhmm(b.start)}–${hhmm(b.end)}`;
           const length = focusText(b.end - b.start);
@@ -1231,7 +1230,7 @@ const HINTS = {
   warning: "Seconds before a timer ends to send a warning. 0 turns it off.",
   theme: "Changes the colors right away.",
   daily: "Work time each day that keeps your streak. Hours and minutes, such as 1:30.",
-  weekly: "Minutes of work you want each week. The week starts Monday.",
+  weekly: "Work time you want each week, in hours and minutes. The week starts Monday.",
   reminder: "Hour of the day to remind you if the streak goal is not reached. 18 is 6 p.m. 0 turns it off.",
 };
 
@@ -1258,7 +1257,7 @@ function settingsView() {
       + number("warning", "Advance warning (seconds)"),
     Appearance: appearanceHtml(),
     Goals: number("daily", "Daily streak goal", `${Math.floor(s.daily / 60)}:${pad(s.daily % 60)}`)
-      + number("weekly", "Weekly work goal (minutes)") + number("reminder", "Daily goal reminder (hour)"),
+      + number("weekly", "Weekly work goal", `${Math.floor(s.weekly / 60)}:${pad(s.weekly % 60)}`) + number("reminder", "Daily goal reminder (hour)"),
   };
   const tools = { "Subjects & categories": listsView, History: historyView, Insights: insightsView, Data: dataView };
   const order = ["Timer", "Subjects & categories", "Appearance", "Alerts", "Goals", "History", "Insights", "Data"];
@@ -1309,7 +1308,7 @@ function settingsView() {
     const problems = [];
     for (const key of ["silent", "notifications", "keep_awake"]) proposed[key] = form[key].checked;
     for (const key of ["start_sound", "end_sound", "beep_speed"]) proposed[key] = form[key].value;
-    const whole = { countdown: [0, 3600], warning: [0, 3600], weekly: [1, 10080], reminder: [0, 23],
+    const whole = { countdown: [0, 3600], warning: [0, 3600], reminder: [0, 23],
       short_work: [1, 600], short_earn: [1, 600], long_work: [1, 600], long_earn: [1, 600], beeps: [1, 10], volume: [0, 100] };
     for (const [key, [low, high]] of Object.entries(whole)) {
       const value = Number(form[key].value);
@@ -1320,6 +1319,11 @@ function settingsView() {
     proposed.daily = goal && Number(goal[2]) < 60 ? Number(goal[1]) * 60 + Number(goal[2]) : NaN;
     if (!(proposed.daily >= 1 && proposed.daily <= 1440))
       problems.push("Daily streak goal: enter hours:minutes, such as 1:30.");
+    const week = /^(\d+):(\d{2})$/.exec(form.weekly.value.trim());
+    proposed.weekly = week && Number(week[2]) < 60 ? Number(week[1]) * 60 + Number(week[2]) : NaN;
+    if (!(proposed.weekly >= 1 && proposed.weekly <= 10080))
+      problems.push("Weekly work goal: enter hours:minutes, such as 10:00.");
+    proposed.reminder_chosen = true;
     if (problems.length) {
       main.querySelector("#errors").innerHTML = problems.map(esc).join("<br>");
       return;

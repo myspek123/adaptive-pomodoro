@@ -14,7 +14,7 @@ export const DEFAULTS = {
   auto_focus: false, auto_break: false, mandatory: false, skip: true, shorten: true,
   extend: true, extend_focus: true, start_sound: "Tap", end_sound: "Chime", volume: 50, silent: false,
   beeps: 3, beep_speed: "Quick",
-  notifications: true, theme: "Paper", daily: 30, weekly: 120, reminder: 0,
+  notifications: true, theme: "Paper", daily: 30, weekly: 120, reminder: 19,
   mission: "Show up 3 days", earned_breaks: true,
   short_work: 25, short_earn: 5, long_work: 30, long_earn: 10, keep_awake: true, sleep_from: 2, sleep_to: 7,
 };
@@ -65,6 +65,7 @@ export function normalize(raw) {
   data.credit ??= 0;
   data.presets ??= {};
   data.reminder_day ??= "";
+  if (!previous.reminder_chosen && !previous.reminder) data.settings.reminder = 19;
   data.timer ??= { phase: "idle" };
   if (data.timer.kind === "focus" && data.timer.config?.earned_breaks === false) {
     data.timer.config.earned_breaks = true;

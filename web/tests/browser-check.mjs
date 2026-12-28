@@ -208,7 +208,7 @@ check(await run(`document.querySelectorAll(".timeline .block").length`) >= 2, "D
 check(await run(`document.querySelectorAll(".timeline .break-block").length`) >= 2, "Day view shows the breaks");
 check(await run(shortSessionFits), "Day view keeps a four-minute session's title and duration visible");
 check(await run(`[...document.querySelectorAll(".timeline .block")].some((item) =>
-  item.querySelector(".t")?.textContent === "Quick review" && item.querySelector(".block-category")?.textContent === "Reading")`),
+  item.querySelector(".t")?.textContent === "Reading - Quick review" && !item.querySelector(".block-category"))`),
   "a short Calendar block shows both its activity and category");
 check(await run(`(() => {
   const box = [...document.querySelectorAll(".timeline .block")].find((item) => item.title.includes("Quick review"));
