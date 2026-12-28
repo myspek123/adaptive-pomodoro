@@ -248,7 +248,7 @@ check(await run(`getComputedStyle(document.documentElement).getPropertyValue("--
 await shot("7-appearance");
 await run(`document.querySelector('[name="beeps"]').value = "2"; document.querySelector("#settings-form").requestSubmit()`);
 check(await run(`pomodoro.timer.settings.beeps`) === 2, "settings save");
-await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="Appearance"]').click(); document.querySelector('[data-template="Midnight"]').click()`);
+await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="Appearance"]').click(); document.querySelector('[data-template="Sage"]').click()`);
 check(await run(`!pomodoro.timer.settings.look || !Object.keys(pomodoro.timer.settings.look).length`), "picking a template clears the custom changes");
 await run(`document.querySelector('[data-page="Calendar"]').click(); document.querySelector('[data-span="Month"]').click()`);
 check(await run(`!document.querySelector("#cal-body").textContent.includes("No focus")`), "empty Month days show nothing");
@@ -264,11 +264,17 @@ await run(`{ const s = document.querySelector("#f-start"); s.value = "16:30"; s.
 check(await run(`document.querySelector("#f-end").value`) === "17:30", "moving the start moves the end and keeps one hour");
 await run(`document.querySelector("#f-task").value = "Piano";
   document.querySelector('[data-weekday="1"]').click(); document.querySelector('[data-weekday="3"]').click();`);
-check(await run(`document.querySelector("#f-repeat").value`) === "Days", "tapping days on the week strip picks those days");
+check(await run(`document.querySelector("#f-repeat").dataset.value`) === "Days", "tapping days on the week strip picks those days");
+check(await run(`[...document.querySelectorAll("#f-repeat [data-repeat]")].map((b) => b.textContent).join(",")`)
+  === "Once,Every day,Every 2 days,Weekdays,Weekends,Pick days", "Repeat choices are in the requested order");
+await run(`document.querySelector("#plan-subject .picker-button").click()`);
+check(await run(`!document.querySelector("#plan-subject .picker-list").hidden && !document.querySelector("dialog").textContent.includes("No subject")`),
+  "the schedule Subject uses the same colored dropdown as the Timer");
+await run(`document.querySelector("#plan-subject [data-pick]").click()`);
 await shot("9-schedule");
 await run(`document.querySelector('dialog button[value="save"]').click()`);
 check(await run(`(() => { const p = pomodoro.timer.data.plans.find((x) => x.task === "Piano");
-  return p && p.repeat === "Days" && p.days.join() === "1,3" && p.duration === 3600 && p.when.endsWith("16:30"); })()`),
+  return p && p.repeat === "Days" && p.days.join() === "1,3" && p.duration === 3600 && p.when.endsWith("16:30") && p.subject; })()`),
   "the focus block saves its days, start time and one-hour length");
 await run(`document.querySelector('[data-span="Day"]').click(); document.querySelector('[data-page="Timer"]').click();
   document.querySelector('[data-page="Calendar"]').click();`);

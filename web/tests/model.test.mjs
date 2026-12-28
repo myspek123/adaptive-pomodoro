@@ -121,7 +121,7 @@ test("legacy fixed mode becomes an earned-break stopwatch, including already run
 
 test("the stopwatch adds hours only after reaching an hour", () => {
   assert.deepEqual([0, 3599, 3600, 3660, 43200 + 184].map(clock),
-    ["00:00", "59:59", "1h 00:00", "1h 01:00", "12h 03:04"]);
+    ["00:00", "59:59", "01:00:00", "01:01:00", "12:03:04"]);
 });
 
 test("fixed timer completes once and warns once", () => {

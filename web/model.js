@@ -1,4 +1,4 @@
-﻿// Deadline-based timer. A port of the desktop model.py; the saved data format is the same,
+// Deadline-based timer. A port of the desktop model.py; the saved data format is the same,
 // so a desktop backup restores here and a web backup restores on the desktop.
 
 export function uid() {
@@ -14,7 +14,7 @@ export const DEFAULTS = {
   auto_focus: false, auto_break: false, mandatory: false, skip: true, shorten: true,
   extend: true, extend_focus: true, start_sound: "Tap", end_sound: "Chime", volume: 50, silent: false,
   beeps: 3, beep_speed: "Quick",
-  notifications: true, theme: "Midnight", daily: 30, weekly: 120, reminder: 0,
+  notifications: true, theme: "Paper", daily: 30, weekly: 120, reminder: 0,
   mission: "Show up 3 days", earned_breaks: true,
   short_work: 25, short_earn: 5, long_work: 30, long_earn: 10, keep_awake: true, sleep_from: 2, sleep_to: 7,
 };

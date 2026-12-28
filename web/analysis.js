@@ -180,7 +180,7 @@ export function clock(seconds) {
   const minutes = Math.floor(seconds / 60);
   const hours = Math.floor(minutes / 60);
   const time = `${pad(minutes % 60)}:${pad(seconds % 60)}`;
-  return hours ? `${hours}h ${time}` : time;
+  return hours ? `${pad(hours)}:${time}` : time;
 }
 
 export function hhmm(timestamp) {

@@ -21,13 +21,17 @@ const look = (bg, panel, line, ink, muted, focus, brk, font = "Clean", size = "M
   ({ bg, panel, line, ink, muted, focus, break: brk, font, size, corners, digits });
 const THEMES = {
   Paper: look("#ece7dd", "#f5f1e9", "#d6cebf", "#34302a", "#6f675b", "#4f6f58", "#5f6f9a", "Book", "Medium", "Sharp", "Same as text"),
-  Linen: look("#e8e3da", "#f1ede6", "#d3cbbd", "#3a352f", "#736b60", "#8a5c43", "#5d7686", "Classic", "Medium", "Soft", "Same as text"),
-  Stone: look("#e4e5e1", "#eeefeb", "#cfd1cb", "#33373a", "#686d70", "#4c6a63", "#6c6a96", "Classic", "Medium", "Sharp", "Same as text"),
   Sage: look("#e5e9e1", "#eff2eb", "#cdd5c7", "#2f352e", "#667063", "#5b7651", "#857399", "Book", "Medium", "Soft", "Same as text"),
-  Midnight: look("#19192b", "#24243c", "#383956", "#f7f4ff", "#c5c2dd", "#c5ee89", "#acaeff"),
-  Charcoal: look("#191816", "#24221f", "#34302b", "#f3ede4", "#bab0a4", "#e3ae93", "#b2c7a0"),
-  Slate: look("#1a1e23", "#242b33", "#364453", "#edf1f7", "#b3bfce", "#e3ae93", "#b2c7a0"),
-  Mono: look("#161616", "#1f1f1f", "#343434", "#e9e9e9", "#adadad", "#e9e9e9", "#9a9a9a", "Coder", "Medium", "Sharp"),
+  Oat: look("#ebe5d8", "#f4f0e6", "#d8cfbe", "#3a342b", "#716857", "#7c6a48", "#6f8a7c", "Book", "Medium", "Soft", "Same as text"),
+  Sand: look("#e9e0d0", "#f3ede2", "#d6cab6", "#3c3328", "#73685a", "#9c6c48", "#6f8590", "Classic", "Medium", "Sharp", "Same as text"),
+  Clay: look("#e8ddd4", "#f2ebe5", "#d6c6ba", "#3d312b", "#75665d", "#a4634b", "#6c8593", "Book", "Medium", "Soft", "Same as text"),
+  Rose: look("#ece3df", "#f6f0ed", "#dacdc7", "#3b3131", "#746665", "#9c6468", "#6f8098", "Classic", "Medium", "Soft", "Same as text"),
+  Olive: look("#e6e5d7", "#f0f0e6", "#d2d1bf", "#33352a", "#6a6b5a", "#6b7744", "#94785c", "Book", "Medium", "Sharp", "Same as text"),
+  Moss: look("#e1e6db", "#ecf0e7", "#cad3c2", "#2e352f", "#637062", "#4d6b4e", "#9b7c5c", "Classic", "Medium", "Soft", "Same as text"),
+  Honey: look("#eee6d3", "#f7f1e4", "#ddd0b3", "#3a3225", "#75694f", "#a77a33", "#6c8780", "Book", "Medium", "Soft", "Same as text"),
+  Fog: look("#e3e5e3", "#eef0ee", "#cfd3cf", "#33393a", "#666e6e", "#556f6e", "#97796a", "Classic", "Medium", "Sharp", "Same as text"),
+  Heather: look("#e7e2e5", "#f1eef0", "#d5ccd2", "#363139", "#6e6670", "#7a6386", "#7f9478", "Book", "Medium", "Soft", "Same as text"),
+  Linen: look("#e8e3da", "#f1ede6", "#d3cbbd", "#3a352f", "#736b60", "#8a5c43", "#5d7686", "Classic", "Medium", "Soft", "Same as text"),
 };
 const LOOK_KEYS = ["bg", "panel", "line", "ink", "muted", "focus", "break"];
 const PAUSED = "#e4c078";
@@ -87,7 +91,7 @@ function sessionTitle(row) {
 
 function currentLook() {
   // The chosen template, with any colors or styles the user changed on top.
-  return { ...(THEMES[settings().theme] ?? THEMES.Midnight), ...(settings().look ?? {}) };
+  return { ...(THEMES[settings().theme] ?? THEMES.Paper), ...(settings().look ?? {}) };
 }
 
 function inkOn(hex) {
@@ -221,24 +225,10 @@ function timerView() {
     timer.setFocusDetails({ task: e.target.value });
     paintTimer();
   });
-  for (const box of main.querySelectorAll(".picker")) {
-    const button = box.querySelector(".picker-button");
-    const list = box.querySelector(".picker-list");
-    button.addEventListener("click", () => openPicker(list.hidden ? box : null));
-    list.addEventListener("click", (e) => {
-      const option = e.target.closest("[data-pick]");
-      if (!option) return;
-      // Choosing the selected item again leaves the field blank.
-      const value = option.getAttribute("aria-selected") === "true" ? "" : option.dataset.pick;
-      timer.setFocusDetails({ [box.dataset.field]: value });
-      const item = data()[box.dataset.kind].find((i) => i.id === value);
-      button.querySelector(".picker-value").innerHTML = item ? tag(item) : "";
-      list.querySelectorAll("[data-pick]").forEach((o) => o.setAttribute("aria-selected", String(o.dataset.pick === value)));
-      openPicker(null);
-      button.focus();
-      paintTimer();
-    });
-  }
+  bindPickers(main, (field, value) => {
+    timer.setFocusDetails({ [field]: value });
+    paintTimer();
+  });
   main.querySelector("#actions").addEventListener("click", (e) => {
     const action = e.target.closest("[data-action]")?.dataset.action;
     if (action) command(action);
@@ -251,16 +241,37 @@ function tag(item) {
   return `<span class="tag" style="--pill:${esc(item.color)}">${esc(item.name)}</span>`;
 }
 
-function picker(kind, field, selected) {
+function picker(kind, field, selected, prefix = "") {
   // A dropdown whose choices are small labels in each item's own color.
   const items = data()[kind];
   const chosen = items.find((item) => item.id === selected);
-  return `<div class="picker" id="${field}" data-field="${field}" data-kind="${kind}">
-    <button type="button" class="field picker-button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="${field}-label">
+  return `<div class="picker" id="${prefix}${field}" data-field="${field}" data-kind="${kind}" data-value="${esc(selected ?? "")}">
+    <button type="button" class="field picker-button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="${prefix}${field}-label">
       <span class="picker-value">${chosen ? tag(chosen) : ""}</span><span class="chevron" aria-hidden="true"></span></button>
-    <div class="picker-list" role="listbox" aria-labelledby="${field}-label" hidden>${items.map((item) =>
+    <div class="picker-list" role="listbox" aria-labelledby="${prefix}${field}-label" hidden>${items.map((item) =>
       `<button type="button" class="picker-option" role="option" data-pick="${esc(item.id)}" aria-selected="${item.id === selected}">${tag(item)}</button>`).join("")
       || '<span class="muted">Add some in Settings → Subjects & categories</span>'}</div></div>`;
+}
+
+function bindPickers(container, onPick = () => {}) {
+  for (const box of container.querySelectorAll(".picker")) {
+    const button = box.querySelector(".picker-button");
+    const list = box.querySelector(".picker-list");
+    button.addEventListener("click", () => openPicker(list.hidden ? box : null));
+    list.addEventListener("click", (e) => {
+      const option = e.target.closest("[data-pick]");
+      if (!option) return;
+      // Choosing the selected item again leaves the field blank.
+      const value = option.getAttribute("aria-selected") === "true" ? "" : option.dataset.pick;
+      box.dataset.value = value;
+      const item = data()[box.dataset.kind].find((i) => i.id === value);
+      button.querySelector(".picker-value").innerHTML = item ? tag(item) : "";
+      list.querySelectorAll("[data-pick]").forEach((o) => o.setAttribute("aria-selected", String(o.dataset.pick === value)));
+      openPicker(null);
+      button.focus();
+      onPick(box.dataset.field, value);
+    });
+  }
 }
 
 function openPicker(box) {
@@ -509,7 +520,7 @@ function editSession(row) {
 }
 
 const WEEKDAYS = ["M", "T", "W", "T", "F", "S", "S"];
-const REPEATS = { Once: "Once", Daily: "Every day", Weekdays: "Weekdays", Weekends: "Weekends", "Every 2 days": "Every 2 days", Days: "Pick days" };
+const REPEATS = { Once: "Once", Daily: "Every day", "Every 2 days": "Every 2 days", Weekdays: "Weekdays", Weekends: "Weekends", Days: "Pick days" };
 
 function minutesOf(text) {
   const match = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
@@ -536,15 +547,15 @@ function editPlan(plan, when) {
     <div class="errors" id="errors"></div>
     <div class="grid">
       <label for="f-task">Task</label><input class="field" id="f-task" name="task" value="${esc(plan.task)}">
-      <label for="f-subject">Subject</label><select class="field" id="f-subject" name="subject">${subjectOptions(plan.subject)}</select>
-      <label for="f-category">Category</label><select class="field" id="f-category" name="category">${categoryOptions(plan.category)}</select>
+      <label id="plan-subject-label">Subject</label>${picker("subjects", "subject", plan.subject, "plan-")}
+      <label id="plan-category-label">Category</label>${picker("categories", "category", plan.category, "plan-")}
       <label for="f-day">Date</label><input class="field" id="f-day" name="day" value="${fullDate(day)}" placeholder="DD.MM.YYYY">
       <label for="f-start">Time</label>
       <div class="time-range"><input class="field" id="f-start" name="start" value="${clockOf(startMinutes)}" aria-label="Start time">
         <span>to</span><input class="field" id="f-end" name="end" value="${clockOf(startMinutes + Math.round(plan.duration / 60))}" aria-label="End time"></div>
-      <label for="f-repeat">Repeat</label>
-      <select class="field" id="f-repeat" name="repeat">${Object.entries(REPEATS).map(([value, label]) =>
-        `<option value="${value}" ${value === repeat ? "selected" : ""}>${label}</option>`).join("")}</select>
+      <label id="repeat-label">Repeat</label>
+      <div class="repeat-choices" id="f-repeat" role="radiogroup" aria-labelledby="repeat-label" data-value="${repeat}">${Object.entries(REPEATS).map(([value, label]) =>
+        `<button type="button" class="repeat-choice" role="radio" data-repeat="${value}" aria-checked="${value === repeat}">${label}</button>`).join("")}</div>
       <span></span><div class="week-strip" id="week-strip" role="group" aria-label="Repeat on">${WEEKDAYS.map((letter, i) =>
         `<button type="button" class="day-toggle" data-weekday="${i}" aria-pressed="${days.includes(i)}"
           aria-label="${["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][i]}">${letter}</button>`).join("")}</div>
@@ -554,16 +565,27 @@ function editPlan(plan, when) {
       <span class="spacer"></span><button class="btn primary" value="save">Save</button>
     </div></form>`;
   const form = dialog.querySelector("form");
+  bindPickers(form);
   const strip = form.querySelector("#week-strip");
+  const repeatBox = form.querySelector("#f-repeat");
+  // The Repeat row behaves like a dropdown value: repeatValue() reads it, setRepeat() changes it.
+  const repeatValue = () => repeatBox.dataset.value;
+  const setRepeat = (value) => {
+    repeatBox.dataset.value = value;
+    repeatBox.querySelectorAll("[data-repeat]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.repeat === value)));
+  };
   const presets = { Daily: [0, 1, 2, 3, 4, 5, 6], Weekdays: [0, 1, 2, 3, 4], Weekends: [5, 6] };
   const showStrip = () => {
-    strip.hidden = ["Once", "Every 2 days"].includes(form.repeat.value);
+    strip.hidden = ["Once", "Every 2 days"].includes(repeatValue());
     strip.previousElementSibling.hidden = strip.hidden;
   };
-  form.repeat.onchange = () => {
-    const preset = presets[form.repeat.value];
+  repeatBox.onclick = (e) => {
+    const choice = e.target.closest("[data-repeat]");
+    if (!choice) return;
+    setRepeat(choice.dataset.repeat);
+    const preset = presets[repeatValue()];
     if (preset) days = [...preset];
-    if (form.repeat.value === "Days" && !days.length) days = [originWeekday];
+    if (repeatValue() === "Days" && !days.length) days = [originWeekday];
     strip.querySelectorAll("[data-weekday]").forEach((b) => b.setAttribute("aria-pressed", String(days.includes(Number(b.dataset.weekday)))));
     showStrip();
   };
@@ -574,7 +596,7 @@ function editPlan(plan, when) {
     days = days.includes(weekday) ? days.filter((d) => d !== weekday) : [...days, weekday].sort();
     button.setAttribute("aria-pressed", String(days.includes(weekday)));
     // A tapped set that matches a preset shows that name.
-    form.repeat.value = Object.entries(presets).find(([, set]) => set.join() === days.join())?.[0] ?? "Days";
+    setRepeat(Object.entries(presets).find(([, set]) => set.join() === days.join())?.[0] ?? "Days");
     showStrip();
   };
   // Moving the start keeps the length; the default length is one hour.
@@ -603,13 +625,13 @@ function editPlan(plan, when) {
       const stamp = from === null ? null : parseDateTime(`${form.day.value} ${clockOf(from)}`);
       if (stamp === null) problems.push("Date and start: enter DD.MM.YYYY and HH:MM.");
       if (to === null || (from !== null && to <= from)) problems.push("End: enter a time after the start, as HH:MM.");
-      if (form.repeat.value === "Days" && !days.length) problems.push("Repeat: pick at least one day.");
+      if (repeatValue() === "Days" && !days.length) problems.push("Repeat: pick at least one day.");
       if (problems.length) {
         form.querySelector("#errors").innerHTML = problems.map(esc).join("<br>");
         return;
       }
-      Object.assign(plan, { task: form.task.value.trim(), subject: form.subject.value, category: form.category.value,
-        duration: (to - from) * 60, repeat: form.repeat.value, when: `${localDay(stamp)} ${hhmm(stamp)}` });
+      Object.assign(plan, { task: form.task.value.trim(), subject: form.querySelector("#plan-subject").dataset.value,
+        category: form.querySelector("#plan-category").dataset.value, duration: (to - from) * 60, repeat: repeatValue(), when: `${localDay(stamp)} ${hhmm(stamp)}` });
       if (plan.repeat === "Days") plan.days = [...days];
       else delete plan.days;
       if (!existing) data().plans.push({ id: uid(), ...plan });
