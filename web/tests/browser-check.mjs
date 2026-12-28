@@ -284,7 +284,8 @@ check(await run(`(() => { const p = pomodoro.timer.data.plans.find((x) => x.task
 await run(`document.querySelector('[data-plan]').click()`);
 await send("Input.dispatchMouseEvent", { type: "mousePressed", x: 4, y: 400, button: "left", buttons: 1, clickCount: 1 });
 await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 4, y: 400, button: "left", buttons: 0, clickCount: 1 });
-check(await run(`!document.querySelector("dialog").open && getComputedStyle(document.documentElement).overflow !== "hidden"`),
+await sleep(200);
+check(await run(`!document.querySelector("dialog").open &&getComputedStyle(document.documentElement).overflow !== "hidden"`),
   "clicking outside a pop-up closes it and the page scrolls again");
 await run(`document.querySelector('[data-span="Day"]').click(); document.querySelector('[data-page="Timer"]').click();
   document.querySelector('[data-page="Calendar"]').click();`);

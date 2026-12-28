@@ -169,8 +169,8 @@ export function ranked(rows, key, minimum = 3) {
 }
 
 export function focusText(seconds) {
-  const minutes = Math.floor(seconds / 60);
-  if (seconds > 0 && seconds < 60) return `${Math.floor(seconds)} sec`;
+  const minutes = Math.round(seconds / 60);
+  if (seconds > 0 && seconds < 30) return `${Math.round(seconds)} sec`;
   if (minutes < 60) return `${minutes} min`;
   return `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
 }

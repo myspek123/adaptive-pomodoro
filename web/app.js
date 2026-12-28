@@ -20,16 +20,16 @@ const CORNERS = { Sharp: 2, Soft: 8, Round: 16 };
 const look = (bg, panel, line, ink, muted, focus, brk, font = "Clean", size = "Medium", corners = "Soft", digits = "Monospace") =>
   ({ bg, panel, line, ink, muted, focus, break: brk, font, size, corners, digits });
 const THEMES = {
-  Paper: look("#ece7dd", "#f5f1e9", "#d6cebf", "#34302a", "#6f675b", "#4f6f58", "#5f6f9a", "Book", "Medium", "Sharp", "Same as text"),
+  Paper: look("#ece7dd", "#f5f1e9", "#d6cebf", "#34302a", "#6f675b", "#4f6f58", "#5f6f9a", "Book", "Medium", "Soft", "Same as text"),
   Sage: look("#e5e9e1", "#eff2eb", "#cdd5c7", "#2f352e", "#667063", "#5b7651", "#857399", "Book", "Medium", "Soft", "Same as text"),
   Oat: look("#ebe5d8", "#f4f0e6", "#d8cfbe", "#3a342b", "#716857", "#7c6a48", "#6f8a7c", "Book", "Medium", "Soft", "Same as text"),
-  Sand: look("#e9e0d0", "#f3ede2", "#d6cab6", "#3c3328", "#73685a", "#9c6c48", "#6f8590", "Classic", "Medium", "Sharp", "Same as text"),
+  Sand: look("#e9e0d0", "#f3ede2", "#d6cab6", "#3c3328", "#73685a", "#9c6c48", "#6f8590", "Classic", "Medium", "Soft", "Same as text"),
   Clay: look("#e8ddd4", "#f2ebe5", "#d6c6ba", "#3d312b", "#75665d", "#a4634b", "#6c8593", "Book", "Medium", "Soft", "Same as text"),
   Rose: look("#ece3df", "#f6f0ed", "#dacdc7", "#3b3131", "#746665", "#9c6468", "#6f8098", "Classic", "Medium", "Soft", "Same as text"),
-  Olive: look("#e6e5d7", "#f0f0e6", "#d2d1bf", "#33352a", "#6a6b5a", "#6b7744", "#94785c", "Book", "Medium", "Sharp", "Same as text"),
+  Olive: look("#e6e5d7", "#f0f0e6", "#d2d1bf", "#33352a", "#6a6b5a", "#6b7744", "#94785c", "Book", "Medium", "Soft", "Same as text"),
   Moss: look("#e1e6db", "#ecf0e7", "#cad3c2", "#2e352f", "#637062", "#4d6b4e", "#9b7c5c", "Classic", "Medium", "Soft", "Same as text"),
   Honey: look("#eee6d3", "#f7f1e4", "#ddd0b3", "#3a3225", "#75694f", "#a77a33", "#6c8780", "Book", "Medium", "Soft", "Same as text"),
-  Fog: look("#e3e5e3", "#eef0ee", "#cfd3cf", "#33393a", "#666e6e", "#556f6e", "#97796a", "Classic", "Medium", "Sharp", "Same as text"),
+  Fog: look("#e3e5e3", "#eef0ee", "#cfd3cf", "#33393a", "#666e6e", "#556f6e", "#97796a", "Classic", "Medium", "Soft", "Same as text"),
   Heather: look("#e7e2e5", "#f1eef0", "#d5ccd2", "#363139", "#6e6670", "#7a6386", "#7f9478", "Book", "Medium", "Soft", "Same as text"),
   Linen: look("#e8e3da", "#f1ede6", "#d3cbbd", "#3a352f", "#736b60", "#8a5c43", "#5d7686", "Classic", "Medium", "Soft", "Same as text"),
 };
@@ -494,13 +494,13 @@ function parseDateTime(text) {
 }
 
 function editSession(row) {
-  const minutes = (s) => String(Math.round(s / 60 * 10) / 10);
+  const minutes = (s) => String(Math.round(s / 60));
   formDialog("Edit session", [
     ["task", "Task", row.task],
     ["subject", "Subject", row.subject, { picker: "subjects" }],
     ["category", "Category", row.category, { picker: "categories" }],
-    ["start", "Started (DD.MM.YYYY HH:MM)", dateTimeText(row.start)],
-    ["end", "Ended (DD.MM.YYYY HH:MM)", dateTimeText(row.end)],
+    ["start", "Started", dateTimeText(row.start)],
+    ["end", "Ended", dateTimeText(row.end)],
     ["actual", "Work minutes", minutes(row.actual)],
     ["break_seconds", "Break minutes", minutes(row.break_seconds)],
     ["notes", "Notes", row.notes],
@@ -560,7 +560,7 @@ function editPlan(plan, when) {
       <label for="f-task">Task</label><input class="field" id="f-task" name="task" value="${esc(plan.task)}">
       <label id="plan-subject-label">Subject</label>${picker("subjects", "subject", plan.subject, "plan-")}
       <label id="plan-category-label">Category</label>${picker("categories", "category", plan.category, "plan-")}
-      <label for="f-day">Date</label><input class="field" id="f-day" name="day" value="${fullDate(day)}" placeholder="DD.MM.YYYY">
+      <label for="f-day">Date</label><input class="field" id="f-day" name="day" value="${fullDate(day)}">
       <label for="f-start">Time</label>
       <div class="time-range"><input class="field" id="f-start" name="start" value="${clockOf(startMinutes)}" aria-label="Start time">
         <span>to</span><input class="field" id="f-end" name="end" value="${clockOf(startMinutes + Math.round(plan.duration / 60))}" aria-label="End time"></div>
@@ -1214,7 +1214,7 @@ function settingsView() {
       + toggle("silent", "Mute timer sounds") + toggle("notifications", "Show notifications") + toggle("keep_awake", "Keep screen on during a timer")
       + number("warning", "Advance warning (seconds)"),
     Appearance: appearanceHtml(),
-    Goals: number("daily", "Daily streak goal (hours:minutes)", `${Math.floor(s.daily / 60)}:${pad(s.daily % 60)}`)
+    Goals: number("daily", "Daily streak goal", `${Math.floor(s.daily / 60)}:${pad(s.daily % 60)}`)
       + number("weekly", "Weekly work goal (minutes)") + number("reminder", "Daily goal reminder (hour)"),
   };
   const tools = { "Subjects & categories": listsView, History: historyView, Insights: insightsView, Data: dataView };
