@@ -34,10 +34,11 @@ test("stopwatch earns breaks and spends only the time used", () => {
   env.advance(1);
   env.timer.command("END BREAK");
   assert.deepEqual([env.timer.state.phase, env.timer.state.kind], ["running", "focus"]);
-  assert.equal(env.timer.data.credit, 10);
+  // A one-second break is a misclick: nothing is spent and the second counts as work.
+  assert.equal(env.timer.data.credit, 15);
   env.timer.command("END FOCUS");
-  assert.equal(env.timer.data.sessions[0].breaks.length, 1);
-  assert.equal(env.timer.data.sessions[0].actual, 15);
+  assert.equal(env.timer.data.sessions[0].breaks.length, 0);
+  assert.equal(env.timer.data.sessions[0].actual, 16);
 });
 
 test("a break that runs out returns to the same focus; only END FOCUS ends it", () => {
@@ -246,6 +247,18 @@ test("continuing folds in a work block started by mistake", () => {
   assert.equal(env.timer.data.sessions.length, 0);
   assert.equal(env.timer.state.details.task, "Essay");
   assert.equal(env.timer.elapsed(), 780);
+});
+
+test("a break under a minute is not recorded and counts as work", () => {
+  const env = setup();
+  env.timer.command("START FOCUS");
+  env.advance(600);
+  env.timer.command("TAKE SHORT BREAK");
+  env.advance(30);
+  env.timer.command("END BREAK");
+  assert.equal(env.timer.elapsed(), 630);
+  env.timer.command("END FOCUS");
+  assert.deepEqual(env.timer.data.sessions[0].breaks, []);
 });
 
 test("weekday plans repeat Monday to Friday", () => {

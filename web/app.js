@@ -1,4 +1,4 @@
-import {
+﻿import {
   addDays, clock, dailyTotals, planDays, dayBlocks, dayWindow, focusText, fullDate, hhmm, isoDate, localDay,
   occurrences, parseDay, ranked, streaks, today, weekStart,
 } from "./analysis.js";
@@ -109,10 +109,18 @@ function darker(hex, amount = 0.28) {
   return "#" + [1, 3, 5].map((n) => pad(Math.round(parseInt(hex.slice(n, n + 2), 16) * (1 - amount)).toString(16))).join("");
 }
 
+function itemLabel(kind, id) {
+  const items = data()[kind];
+  const item = items.find((i) => i.id === id);
+  if (!item) return "";
+  const parent = items.find((i) => i.id === item.parent);
+  return parent ? `${parent.name} - ${item.name}` : item.name;
+}
+
 function sessionTitle(row) {
   // Subject - Category - Task, for example "Math - Homework - Lesson 11".
-  const category = row.category ? categoryRow(row.category).name : "";
-  return [subjectName(row.subject), category, row.task].filter(Boolean).join(" - ") || "Untitled work";
+  const category = row.category ? itemLabel("categories", row.category) || categoryRow(row.category).name : "";
+  return [itemLabel("subjects", row.subject), category, row.task].filter(Boolean).join(" - ") || "Untitled work";
 }
 
 function currentLook() {
@@ -290,8 +298,10 @@ function timerView() {
   paintTimer();
 }
 
-function tag(item) {
-  return `<span class="tag" style="--pill:${esc(item.color)}">${esc(item.name)}</span>`;
+function tag(item, kind) {
+  // In a dropdown list a sub-item shows its own name; elsewhere it shows "Group - Name".
+  const name = kind ? itemLabel(kind, item.id) : item.name;
+  return `<span class="tag" style="--pill:${esc(item.color)}">${esc(name)}</span>`;
 }
 
 function picker(kind, field, selected, prefix = "") {
@@ -300,9 +310,9 @@ function picker(kind, field, selected, prefix = "") {
   const chosen = items.find((item) => item.id === selected);
   return `<div class="picker" id="${prefix}${field}" data-field="${field}" data-kind="${kind}" data-value="${esc(selected ?? "")}">
     <button type="button" class="field picker-button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="${prefix}${field}-label">
-      <span class="picker-value">${chosen ? tag(chosen) : ""}</span><span class="chevron" aria-hidden="true"></span></button>
+      <span class="picker-value">${chosen ? tag(chosen, kind) : ""}</span><span class="chevron" aria-hidden="true"></span></button>
     <div class="picker-list" role="listbox" aria-labelledby="${prefix}${field}-label" hidden>${items.map((item) =>
-      `<button type="button" class="picker-option" role="option" data-pick="${esc(item.id)}" aria-selected="${item.id === selected}">${tag(item)}</button>`).join("")
+      `<button type="button" class="picker-option ${item.parent ? "child" : ""}" role="option" data-pick="${esc(item.id)}" aria-selected="${item.id === selected}">${tag(item)}</button>`).join("")
       || '<span class="muted">Add some in Settings → Subjects & categories</span>'}</div></div>`;
 }
 
@@ -318,7 +328,7 @@ function bindPickers(container, onPick = () => {}) {
       const value = option.getAttribute("aria-selected") === "true" ? "" : option.dataset.pick;
       box.dataset.value = value;
       const item = data()[box.dataset.kind].find((i) => i.id === value);
-      button.querySelector(".picker-value").innerHTML = item ? tag(item) : "";
+      button.querySelector(".picker-value").innerHTML = item ? tag(item, box.dataset.kind) : "";
       list.querySelectorAll("[data-pick]").forEach((o) => o.setAttribute("aria-selected", String(o.dataset.pick === value)));
       openPicker(null);
       button.focus();
@@ -441,7 +451,7 @@ function bindSessionList(list) {
 function openSession(id) {
   const row = data().sessions.find((r) => r.id === id);
   if (row) editSession(row);
-  else setNotice("This work block is still running. End it to edit it.");
+  else if (timer.state.id === id) editLive();
 }
 
 function sessionsOn(day) {
@@ -466,7 +476,7 @@ function sessionCard(row) {
   const day = localDay(row.start);
   const end = row.live ? "now" : localDay(row.end) === day ? hhmm(row.end) : `${fullDate(localDay(row.end))} ${hhmm(row.end)}`;
   const status = row.live ? "In progress" : row.status[0].toUpperCase() + row.status.slice(1);
-  return `<div class="card editable" ${row.live ? "" : `data-edit="${esc(row.id)}" title="Double-click to edit"`}>
+  return `<div class="card editable" data-edit="${esc(row.id)}" title="Double-click to edit">
     <div class="grow">
       <div class="title">${esc(sessionTitle(row))}</div>
       <div><span class="swatch" style="background:${esc(rowColor(row))}"></span>${fullDate(day)} · ${status}</div>
@@ -505,7 +515,9 @@ function formDialog(title, fields, onSave, onDelete, extra) {
     <div class="row"><h2>${esc(title)}</h2><span class="spacer"></span>
       <button class="btn icon" value="cancel" title="Close" aria-label="Close">✕</button></div>
     <div class="errors" id="errors"></div>
-    <div class="grid">${fields.map(([key, label, value, options]) => options?.picker ? `
+    <div class="grid">${fields.map(([key, label, value, options]) => options?.breaks ? `
+      <label>${esc(label)}</label><div class="break-list" id="f-breaks">${value.map(breakRow).join("")}
+        <button type="button" class="btn" data-add-break>+ Add break</button></div>` : options?.picker ? `
       <label id="f-${key}-label">${esc(label)}</label>${picker(options.picker, key, value, "f-")}` : `
       <label for="f-${key}">${esc(label)}</label>
       ${options ? `<select class="field" id="f-${key}" name="${key}">${options}</select>`
@@ -520,6 +532,10 @@ function formDialog(title, fields, onSave, onDelete, extra) {
     </div></form>`;
   const form = dialog.querySelector("form");
   bindPickers(form);
+  form.querySelector("#f-breaks")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-remove-break]")) e.target.closest(".break-row").remove();
+    if (e.target.closest("[data-add-break]")) e.target.closest("[data-add-break]").insertAdjacentHTML("beforebegin", breakRow(["", ""]));
+  });
   form.addEventListener("submit", (event) => {
     const choice = event.submitter?.value;
     if (choice === "delete") {
@@ -541,6 +557,7 @@ function formDialog(title, fields, onSave, onDelete, extra) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(form));
     form.querySelectorAll(".picker").forEach((box) => { values[box.dataset.field] = box.dataset.value; });
+    values.breaks = [...form.querySelectorAll(".break-row")].map((r) => [...r.querySelectorAll("input")].map((i) => i.value.trim()));
     const problems = onSave(values);
     if (problems?.length) {
       dialog.querySelector("#errors").innerHTML = problems.map(esc).join("<br>");
@@ -565,6 +582,60 @@ function parseDateTime(text) {
   return date.getDate() === d && date.getMonth() === m - 1 && hh < 24 && mm < 60 ? date.getTime() / 1000 : null;
 }
 
+function breakRow([from, to]) {
+  const text = (t) => (typeof t === "number" ? hhmm(t) : t);
+  return `<div class="break-row"><input class="field" value="${esc(text(from))}" aria-label="Break start">
+    <span>to</span><input class="field" value="${esc(text(to))}" aria-label="Break end">
+    <button type="button" class="btn icon" data-remove-break title="Delete break" aria-label="Delete break">🗑️</button></div>`;
+}
+
+function readBreaks(list, start, latest, problems) {
+  // Break times are HH:MM on the work block's day; a time before the start belongs to the next day.
+  const result = [];
+  for (const [from, to] of list) {
+    const a = minutesOf(from);
+    const b = minutesOf(to);
+    if (a === null || b === null) { problems.push("Breaks: enter each start and end as HH:MM."); continue; }
+    const day = new Date(start * 1000);
+    const at = (m) => {
+      const d = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(m / 60), m % 60).getTime() / 1000;
+      return d < start - 60 ? d + 86400 : d;
+    };
+    const s = at(a);
+    let e = at(b);
+    if (e <= s) e += 86400;
+    if (s < start - 60 || e > latest + 60) { problems.push(`Breaks: ${from} to ${to} is outside the work block.`); continue; }
+    if (e - s >= 60) result.push([s, e]);
+  }
+  return result.sort((x, y) => x[0] - y[0]);
+}
+
+function insideSpan(breaks, start, end) {
+  return breaks.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, end) - Math.max(a, start)), 0);
+}
+
+function editLive() {
+  // The block running now: name, subject, category and its breaks.
+  const s = timer.state;
+  const details = s.details ?? {};
+  formDialog("Edit current work block", [
+    ["task", "Task", details.task ?? ""],
+    ["subject", "Subject", details.subject ?? "", { picker: "subjects" }],
+    ["category", "Category", details.category ?? "", { picker: "categories" }],
+    ["breaks", "Breaks", s.breaks ?? [], { breaks: true }],
+  ], (v) => {
+    const problems = [];
+    const now = Date.now() / 1000;
+    const breaks = readBreaks(v.breaks, s.start, s.phase === "break" ? s.brk.start : now, problems);
+    if (problems.length) return problems;
+    // Time taken off a break becomes work, and the other way round.
+    s.accrued = Math.max(0, s.accrued + insideSpan(s.breaks ?? [], s.start, now) - insideSpan(breaks, s.start, now));
+    s.breaks = breaks;
+    timer.setFocusDetails({ task: v.task, subject: v.subject, category: v.category });
+    return [];
+  });
+}
+
 function editSession(row) {
   const minutes = (s) => String(Math.round(s / 60));
   formDialog("Edit session", [
@@ -574,7 +645,7 @@ function editSession(row) {
     ["start", "Started", dateTimeText(row.start)],
     ["end", "Ended", dateTimeText(row.end)],
     ["actual", "Work minutes", minutes(row.actual)],
-    ["break_seconds", "Break minutes", minutes(row.break_seconds)],
+    ["breaks", "Breaks", row.breaks ?? [], { breaks: true }],
     ["notes", "Notes", row.notes],
   ], (v) => {
     const problems = [];
@@ -583,20 +654,23 @@ function editSession(row) {
     if (start === null) problems.push("Started: enter DD.MM.YYYY HH:MM.");
     if (end === null) problems.push("Ended: enter DD.MM.YYYY HH:MM.");
     const actual = Number(v.actual) * 60;
-    const breakSeconds = Number(v.break_seconds) * 60;
     if (!(actual >= 0)) problems.push("Work minutes: enter a number, 0 or more.");
-    if (!(breakSeconds >= 0)) problems.push("Break minutes: enter a number, 0 or more.");
+    const breaks = start === null || end === null ? [] : readBreaks(v.breaks, start, end + 3 * 3600, problems);
     if (start !== null && end !== null && (end < start || actual > end - start + 60)) {
       problems.push("The end must be after the start and leave room for the work minutes.");
     }
     if (problems.length) return problems;
     const shift = start - row.start;
+    const pauses = row.pauses.map(([a, b]) => [a + shift, b === null ? b : b + shift]);
+    const changedBreaks = JSON.stringify(breaks) !== JSON.stringify(row.breaks ?? []);
+    const changedSpan = start !== row.start || end !== row.end;
+    // Moving or deleting a break, or the start or end, recalculates the work minutes unless you typed them.
+    const measured = Math.max(0, end - start - pauses.reduce((sum, [a, b]) => sum + Math.max(0, (b ?? end) - a), 0)
+      - insideSpan(breaks, start, end));
     Object.assign(row, {
-      task: v.task.trim(), subject: v.subject, category: v.category, start, end, notes: v.notes,
-      actual: v.actual === minutes(row.actual) ? row.actual : actual,
-      break_seconds: v.break_seconds === minutes(row.break_seconds) ? row.break_seconds : breakSeconds,
-      pauses: row.pauses.map(([a, b]) => [a + shift, b === null ? b : b + shift]),
-      breaks: (row.breaks ?? []).map(([a, b]) => [a + shift, b + shift]),
+      task: v.task.trim(), subject: v.subject, category: v.category, start, end, notes: v.notes, pauses, breaks,
+      actual: v.actual !== minutes(row.actual) ? actual : changedBreaks || changedSpan ? measured : row.actual,
+      break_seconds: breaks.reduce((sum, [a, b]) => sum + b - a, 0),
     });
     return [];
   }, () => { data().sessions.splice(data().sessions.indexOf(row), 1); },
@@ -1151,8 +1225,8 @@ function listPanel(kind) {
   return `<section class="list-panel" data-list="${kind}">
     <div class="row"><h2 style="margin:0">${title}</h2><span class="spacer"></span>
       <button class="btn icon" data-add title="Add ${one}" aria-label="Add ${one}">+</button></div>
-    <div class="items" style="margin-top:8px">${data()[kind].map((item) => `<div class="card list-item" data-item="${esc(item.id)}"
-      title="Double-click to rename. Hold and drag to move.">
+    <div class="items" style="margin-top:8px">${data()[kind].map((item) => `<div class="card list-item ${item.parent ? "child" : ""}" data-item="${esc(item.id)}"
+      title="Double-click to rename. Hold and drag to move; drag right to put it under the one above.">
       <input type="color" data-color="${esc(item.id)}" value="${esc(item.color)}" title="Change color" aria-label="Color of ${esc(item.name)}">
       <div class="grow"><b>${esc(item.name)}</b></div>
       <button class="btn icon" data-delete-item="${esc(item.id)}" title="Delete ${one}" aria-label="Delete ${esc(item.name)}">🗑️</button></div>`).join("")
@@ -1229,10 +1303,14 @@ function enableDrag(list, kind) {
   let hold = null;
   let drag = null;
   let startY = 0;
+  let startX = 0;
+  let wasChild = false;
   list.addEventListener("pointerdown", (e) => {
     const card = e.target.closest("[data-item]");
     if (!card || e.target.closest("input, button")) return;
     startY = e.clientY;
+    startX = e.clientX;
+    wasChild = card.classList.contains("child");
     hold = setTimeout(() => {
       hold = null;
       drag = card;
@@ -1249,6 +1327,11 @@ function enableDrag(list, kind) {
     const after = [...list.querySelectorAll("[data-item]")].filter((c) => c !== drag)
       .find((c) => { const r = c.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
     list.insertBefore(drag, after ?? null);
+    // Dragging right tucks the item under the one above; dragging left brings it back out.
+    const hasChildren = data()[kind].some((i) => i.parent === drag.dataset.item);
+    const first = list.querySelector("[data-item]") === drag;
+    const dx = e.clientX - startX;
+    drag.classList.toggle("child", !first && !hasChildren && (dx > 30 || (wasChild && dx > -30)));
   });
   const drop = () => {
     clearTimeout(hold);
@@ -1256,10 +1339,20 @@ function enableDrag(list, kind) {
     if (!drag) return;
     drag.classList.remove("dragging");
     drag = null;
-    const order = [...list.querySelectorAll("[data-item]")].map((c) => c.dataset.item);
-    data()[kind].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    // Read the new order and groups from the list, then keep each group's items right after it.
+    const items = data()[kind];
+    let parent = null;
+    const cards = [...list.querySelectorAll("[data-item]")];
+    for (const card of cards) {
+      const item = items.find((i) => i.id === card.dataset.item);
+      if (card.classList.contains("child") && parent) item.parent = parent;
+      else { delete item.parent; parent = item.id; }
+    }
+    const order = cards.map((c) => c.dataset.item);
+    items.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     timer.save();
     setNotice("Order saved.");
+    showSettingsTool();
   };
   list.addEventListener("pointerup", drop);
   list.addEventListener("pointercancel", drop);
@@ -1286,6 +1379,7 @@ function deleteListItem(kind, item) {
   const note = users.length ? ` ${users.length} sessions or planned blocks use it. They will show ${empty}.` : "";
   if (!confirm(`Delete the ${one} ${item.name}?${note}`)) return;
   users.forEach((row) => { row[field] = ""; });
+  data()[kind].forEach((other) => { if (other.parent === item.id) delete other.parent; });
   data()[kind].splice(data()[kind].indexOf(item), 1);
   if (timer.focusDraft[field] === item.id) timer.setFocusDetails({ [field]: "" });
   else timer.save();

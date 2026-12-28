@@ -190,6 +190,13 @@ await sleep(300);
 check(await run(`pomodoro.timer.state.phase === "running" && pomodoro.timer.state.id === window.__last
   && pomodoro.timer.data.sessions.length === window.__count - 1 && document.querySelector("#task").value === "Chemistry"`),
   "Continue from now picks the same work block up again");
+await run(`document.querySelector('[data-page="Calendar"]').click(); document.querySelector('[data-span="Day"]').click()`);
+await sleep(300);
+await run(`document.querySelector('.timeline .block[data-edit="' + window.__last + '"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+check(await run(`document.querySelector("dialog h2").textContent === "Edit current work block" && document.querySelector("#f-breaks") !== null`),
+  "the running work block can be edited, including its breaks");
+await run(`document.querySelector('dialog button[value="cancel"]').click(); document.querySelector('[data-page="Timer"]').click()`);
+await sleep(200);
 await run(`document.querySelector('[data-action="END FOCUS"]').click()`);
 await sleep(300);
 await run(`if (document.querySelector("dialog").open) document.querySelector('dialog button[value="clear"]').click()`);
@@ -282,6 +289,15 @@ check(await run(`![...document.querySelectorAll("button, h1, h2, .state-label")]
   "no visible button or heading says focus");
 await run(`document.querySelector("#f-task").value = "Math homework 2"; document.querySelector('dialog button[value="save"]').click()`);
 check(await run(`pomodoro.timer.data.sessions.some((r) => r.task === "Math homework 2")`), "editing a session saves it");
+await run(`window.__math = pomodoro.timer.data.sessions.find((r) => r.task === "Math homework 2");
+  document.querySelector('.timeline .block[data-edit="' + window.__math.id + '"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+check(await run(`document.querySelectorAll("dialog .break-row").length`) === 1, "the session editor lists its breaks");
+await run(`document.querySelector("dialog [data-remove-break]").click(); document.querySelector("dialog [data-add-break]").click();
+  const inputs = document.querySelectorAll("dialog .break-row input"); inputs[0].value = "08:20"; inputs[1].value = "08:30";
+  document.querySelector('dialog button[value="save"]').click();`);
+check(await run(`(() => { const r = pomodoro.timer.data.sessions.find((x) => x.id === window.__math.id);
+  return r.breaks.length === 1 && r.break_seconds === 600 && Math.round(r.actual / 60) === 38; })()`),
+  "deleting a break and adding one inside the block updates break and work minutes");
 
 // Settings: theme applies at once, sound settings save.
 await run(`document.querySelector('[data-page="Settings"]').click()`);
@@ -363,6 +379,19 @@ await run(`document.querySelector('[data-page="Settings"]').click(); document.qu
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y: target, button: "left", buttons: 0, clickCount: 1 });
 }
 check(await run(`pomodoro.timer.data.subjects.map((s) => s.name).join(",")`) === "Art,Physics", "holding and dragging moves a subject up");
+await run(`document.querySelector('[data-section="Subjects & categories"]').click()`);
+{
+  const [x, y] = await run(`(() => { const r = document.querySelectorAll('[data-list="categories"] [data-item]')[1].querySelector("b").getBoundingClientRect();
+    return [r.left + 5, r.top + r.height / 2]; })()`);
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+  await sleep(550);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x + 70, y: y + 2, button: "left", buttons: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: x + 70, y: y + 2, button: "left", buttons: 0, clickCount: 1 });
+}
+check(await run(`(() => { const c = pomodoro.timer.data.categories; return c[1].parent === c[0].id
+  && document.querySelectorAll('[data-list="categories"] .list-item.child').length === 1; })()`),
+  "dragging a category to the right puts it in a subgroup under the one above, indented");
+await shot("10-subgroup");
 check(await run(`[...document.querySelectorAll("[data-list=subjects] b")].map((b) => b.textContent).join(",") === "Art,Physics"`), "the list shows the new order");
 await run(`window.confirm = () => true; document.querySelector('[data-list="subjects"] [data-delete-item]').click();`);
 await run(`window.confirm = () => true; document.querySelector('[data-list="subjects"] [data-delete-item]').click();`);

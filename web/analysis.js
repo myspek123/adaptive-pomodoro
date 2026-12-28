@@ -39,7 +39,7 @@ export function daysBetween(first, last) {
 function interruptions(row) {
   // Pauses and the breaks taken inside the session, in time order.
   return [...row.pauses.map(([a, b]) => ["pause", a, b ?? row.end]),
-    ...(row.breaks ?? []).filter(([a]) => a < row.end).map(([a, b]) => ["break", a, Math.min(b, row.end)])]
+    ...(row.breaks ?? []).filter(([a, b]) => a < row.end && b - a >= 60).map(([a, b]) => ["break", a, Math.min(b, row.end)])]
     .sort((x, y) => x[1] - y[1]);
 }
 
@@ -93,7 +93,7 @@ export function dayBlocks(sessions, iso) {
   const blocks = [];
   for (const row of sessions) {
     const pieces = [...focusPieces(row).map(([a, b]) => ["focus", a, b]), ...row.pauses.map(([a, b]) => ["pause", a, b ?? row.end]),
-      ...(row.breaks ?? []).map(([a, b]) => ["break", a, b])];
+      ...(row.breaks ?? []).filter(([a, b]) => b - a >= 60).map(([a, b]) => ["break", a, b])];
     for (let [kind, start, end] of pieces) {
       start = Math.max(start, begin);
       end = Math.min(end, finish);

@@ -268,3 +268,9 @@ html.modal-open, html.modal-open body { overflow: hidden; }
 
 .card.editable { cursor: pointer; user-select: none; }
 .card.editable:hover { border-color: var(--muted); }
+
+.list-item.child { margin-left: 30px; }
+.picker-option.child { padding-left: 26px; }
+.break-list { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.break-row { display: flex; align-items: center; gap: 8px; }
+.break-row .field { width: 88px; text-align: center; }

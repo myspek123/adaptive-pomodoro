@@ -161,10 +161,14 @@ export class Timer {
   endBreak(at) {
     // Focus picks up again from the moment the break ends.
     const s = this.state;
-    const used = Math.max(0, at - s.brk.start);
+    let used = Math.max(0, at - s.brk.start);
+    if (used < 60) {
+      s.accrued += used;
+      used = 0;
+    }
     const pool = s.brk.kind === "short" ? "credit" : "long_credit";
     this.data[pool] = Math.max(0, this.data[pool] - used * s.brk.ratio);
-    if (used >= 1) (s.breaks ??= []).push([s.brk.start, at]);
+    if (used) (s.breaks ??= []).push([s.brk.start, at]);
     delete s.brk;
     Object.assign(s, { phase: "running", resumed: at });
   }
