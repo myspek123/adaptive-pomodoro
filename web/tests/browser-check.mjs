@@ -1,4 +1,4 @@
-﻿// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
+// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
 // Usage: node tests/browser-check.mjs <app url> <screenshot folder>
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -255,8 +255,21 @@ check(await run(`!document.querySelector("#cal-body").textContent.includes("No f
 check(await run(`!document.querySelector(".month").textContent.includes("planned") && document.querySelector(".tile.planned") !== null
   && document.querySelector(".tile.worked") !== null`), "Month colors worked and planned days instead of writing planned");
 check(await run(`document.querySelector("#cal-body").textContent.includes("Activities")
-  && [...document.querySelectorAll("#cal-body .history-day")].map((h) => h.textContent).join(",").includes("By category")`),
-  "Month shows Activities grouped by subject, category and activity");
+  && !document.querySelector("#cal-body").textContent.includes("By category") && document.querySelectorAll("#cal-body .tag").length >= 1`),
+  "Month shows Activities per subject only");
+await run(`document.querySelector('[data-plan]').click()`);
+check(await run(`document.querySelector("#f-start").value === "09:00" && document.querySelector("#f-end").value === "10:00"`),
+  "a new focus block starts with a one-hour start and end time");
+await run(`{ const s = document.querySelector("#f-start"); s.value = "16:30"; s.dispatchEvent(new Event("input")); }`);
+check(await run(`document.querySelector("#f-end").value`) === "17:30", "moving the start moves the end and keeps one hour");
+await run(`document.querySelector("#f-task").value = "Piano";
+  document.querySelector('[data-weekday="1"]').click(); document.querySelector('[data-weekday="3"]').click();`);
+check(await run(`document.querySelector("#f-repeat").value`) === "Days", "tapping days on the week strip picks those days");
+await shot("9-schedule");
+await run(`document.querySelector('dialog button[value="save"]').click()`);
+check(await run(`(() => { const p = pomodoro.timer.data.plans.find((x) => x.task === "Piano");
+  return p && p.repeat === "Days" && p.days.join() === "1,3" && p.duration === 3600 && p.when.endsWith("16:30"); })()`),
+  "the focus block saves its days, start time and one-hour length");
 await run(`document.querySelector('[data-span="Day"]').click(); document.querySelector('[data-page="Timer"]').click();
   document.querySelector('[data-page="Calendar"]').click();`);
 check(await run(`document.querySelector('[data-span="Month"]').getAttribute("aria-pressed")`) === "true", "Calendar always opens on Month");

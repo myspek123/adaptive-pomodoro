@@ -179,6 +179,15 @@ test("breaks inside a session are not counted as focus", () => {
     [["focus", 3600, 4800], ["break", 4800, 5400], ["focus", 5400, 7200]]);
 });
 
+test("plans repeat on weekends, every 2 days or picked days", () => {
+  const plan = (repeat, days) => ({ sessions: [], plans: [{ id: "p", when: "2026-12-21 09:00", repeat, days, duration: 3600 }] });
+  const dates = (data) => occurrences(data, "2026-12-21", addDays("2026-12-21", 6)).map((p) => isoDate(new Date(p.start * 1000)).slice(8));
+  assert.deepEqual(dates(plan("Weekends")), ["26", "27"]);
+  assert.deepEqual(dates(plan("Every 2 days")), ["21", "23", "25", "27"]);
+  assert.deepEqual(dates(plan("Days", [1, 3])), ["22", "24"]);
+  assert.deepEqual(dates(plan("Weekly")), ["21"]);
+});
+
 test("weekday plans repeat Monday to Friday", () => {
   const data = { sessions: [], plans: [{ id: "p", when: "2026-12-21 09:00", repeat: "Weekdays", duration: 1200 }] };
   const days = occurrences(data, "2026-12-21", addDays("2026-12-21", 6)).map((p) => isoDate(new Date(p.start * 1000)));

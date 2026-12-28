@@ -1,5 +1,5 @@
 import {
-  addDays, clock, dailyTotals, dayBlocks, dayWindow, focusText, fullDate, hhmm, isoDate, localDay,
+  addDays, clock, dailyTotals, planDays, dayBlocks, dayWindow, focusText, fullDate, hhmm, isoDate, localDay,
   occurrences, parseDay, ranked, streaks, today, weekStart,
 } from "./analysis.js";
 import { ALERT_TONES, alertPreferences, BEEP_SPEEDS, COLORS, normalize, Timer, uid } from "./model.js";
@@ -508,30 +508,117 @@ function editSession(row) {
   }, () => { data().sessions.splice(data().sessions.indexOf(row), 1); });
 }
 
+const WEEKDAYS = ["M", "T", "W", "T", "F", "S", "S"];
+const REPEATS = { Once: "Once", Daily: "Every day", Weekdays: "Weekdays", Weekends: "Weekends", "Every 2 days": "Every 2 days", Days: "Pick days" };
+
+function minutesOf(text) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
+  return match && Number(match[1]) < 24 && Number(match[2]) < 60 ? Number(match[1]) * 60 + Number(match[2]) : null;
+}
+
+function clockOf(minutes) {
+  minutes = ((minutes % 1440) + 1440) % 1440;
+  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}
+
 function editPlan(plan, when) {
   const existing = Boolean(plan);
-  plan ??= { when: when ?? `${ui.day} 09:00`, task: "", category: "", duration: settings().focus, repeat: "Once" };
+  plan ??= { when: when ?? `${ui.day} 09:00`, task: "", subject: "", category: "", duration: 3600, repeat: "Once" };
   const [day, time] = plan.when.split(" ");
-  formDialog(existing ? "Edit focus block" : "Schedule focus block", [
-    ["task", "Task", plan.task],
-    ["category", "Category", "", categoryOptions(plan.category)],
-    ["day", "Date (DD.MM.YYYY)", fullDate(day)],
-    ["time", "Time (HH:MM)", time],
-    ["duration", "Minutes", String(Math.round(plan.duration / 60))],
-    ["repeat", "Repeat", "", ["Once", "Daily", "Weekdays", "Weekly"].map((r) =>
-      `<option ${r === plan.repeat ? "selected" : ""}>${r}</option>`).join("")],
-  ], (v) => {
-    const problems = [];
-    const stamp = parseDateTime(`${v.day} ${v.time}`);
-    if (stamp === null) problems.push("Date and time: enter DD.MM.YYYY and HH:MM.");
-    const minutes = Number(v.duration);
-    if (!(minutes >= 1 && minutes <= 1440)) problems.push("Minutes: enter 1 to 1440.");
-    if (problems.length) return problems;
-    Object.assign(plan, { task: v.task.trim(), category: v.category, duration: Math.round(minutes * 60),
-      repeat: v.repeat, when: `${localDay(stamp)} ${hhmm(stamp)}` });
-    if (!existing) data().plans.push({ id: uid(), ...plan });
-    return [];
-  }, existing ? () => { data().plans.splice(data().plans.indexOf(plan), 1); } : null);
+  const originWeekday = (parseDay(day).getDay() + 6) % 7;
+  let days = planDays(plan, originWeekday);
+  if (plan.repeat === "Weekly") days = [originWeekday];
+  const repeat = plan.repeat === "Weekly" ? "Days" : plan.repeat;
+  const startMinutes = minutesOf(time) ?? 540;
+  dialog.innerHTML = `<form method="dialog" class="plan-form">
+    <div class="row"><h2>${existing ? "Edit focus block" : "Schedule focus block"}</h2><span class="spacer"></span>
+      <button class="btn icon" value="cancel" title="Close" aria-label="Close">✕</button></div>
+    <div class="errors" id="errors"></div>
+    <div class="grid">
+      <label for="f-task">Task</label><input class="field" id="f-task" name="task" value="${esc(plan.task)}">
+      <label for="f-subject">Subject</label><select class="field" id="f-subject" name="subject">${subjectOptions(plan.subject)}</select>
+      <label for="f-category">Category</label><select class="field" id="f-category" name="category">${categoryOptions(plan.category)}</select>
+      <label for="f-day">Date</label><input class="field" id="f-day" name="day" value="${fullDate(day)}" placeholder="DD.MM.YYYY">
+      <label for="f-start">Time</label>
+      <div class="time-range"><input class="field" id="f-start" name="start" value="${clockOf(startMinutes)}" aria-label="Start time">
+        <span>to</span><input class="field" id="f-end" name="end" value="${clockOf(startMinutes + Math.round(plan.duration / 60))}" aria-label="End time"></div>
+      <label for="f-repeat">Repeat</label>
+      <select class="field" id="f-repeat" name="repeat">${Object.entries(REPEATS).map(([value, label]) =>
+        `<option value="${value}" ${value === repeat ? "selected" : ""}>${label}</option>`).join("")}</select>
+      <span></span><div class="week-strip" id="week-strip" role="group" aria-label="Repeat on">${WEEKDAYS.map((letter, i) =>
+        `<button type="button" class="day-toggle" data-weekday="${i}" aria-pressed="${days.includes(i)}"
+          aria-label="${["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][i]}">${letter}</button>`).join("")}</div>
+    </div>
+    <div class="row">
+      ${existing ? '<button class="btn icon" value="delete" title="Delete" aria-label="Delete">🗑️</button>' : ""}
+      <span class="spacer"></span><button class="btn primary" value="save">Save</button>
+    </div></form>`;
+  const form = dialog.querySelector("form");
+  const strip = form.querySelector("#week-strip");
+  const presets = { Daily: [0, 1, 2, 3, 4, 5, 6], Weekdays: [0, 1, 2, 3, 4], Weekends: [5, 6] };
+  const showStrip = () => {
+    strip.hidden = ["Once", "Every 2 days"].includes(form.repeat.value);
+    strip.previousElementSibling.hidden = strip.hidden;
+  };
+  form.repeat.onchange = () => {
+    const preset = presets[form.repeat.value];
+    if (preset) days = [...preset];
+    if (form.repeat.value === "Days" && !days.length) days = [originWeekday];
+    strip.querySelectorAll("[data-weekday]").forEach((b) => b.setAttribute("aria-pressed", String(days.includes(Number(b.dataset.weekday)))));
+    showStrip();
+  };
+  strip.onclick = (e) => {
+    const button = e.target.closest("[data-weekday]");
+    if (!button) return;
+    const weekday = Number(button.dataset.weekday);
+    days = days.includes(weekday) ? days.filter((d) => d !== weekday) : [...days, weekday].sort();
+    button.setAttribute("aria-pressed", String(days.includes(weekday)));
+    // A tapped set that matches a preset shows that name.
+    form.repeat.value = Object.entries(presets).find(([, set]) => set.join() === days.join())?.[0] ?? "Days";
+    showStrip();
+  };
+  // Moving the start keeps the length; the default length is one hour.
+  let length = Math.round(plan.duration / 60);
+  form.start.oninput = () => {
+    const from = minutesOf(form.start.value);
+    if (from !== null) form.end.value = clockOf(from + length);
+  };
+  form.end.oninput = () => {
+    const from = minutesOf(form.start.value);
+    const to = minutesOf(form.end.value);
+    if (from !== null && to !== null && to > from) length = to - from;
+  };
+  showStrip();
+  form.addEventListener("submit", (event) => {
+    const choice = event.submitter?.value;
+    if (choice === "cancel" || !choice) return;
+    event.preventDefault();
+    if (choice === "delete") {
+      if (!confirm("Delete this focus block and its repeats?")) return;
+      data().plans.splice(data().plans.indexOf(plan), 1);
+    } else {
+      const problems = [];
+      const from = minutesOf(form.start.value);
+      const to = minutesOf(form.end.value);
+      const stamp = from === null ? null : parseDateTime(`${form.day.value} ${clockOf(from)}`);
+      if (stamp === null) problems.push("Date and start: enter DD.MM.YYYY and HH:MM.");
+      if (to === null || (from !== null && to <= from)) problems.push("End: enter a time after the start, as HH:MM.");
+      if (form.repeat.value === "Days" && !days.length) problems.push("Repeat: pick at least one day.");
+      if (problems.length) {
+        form.querySelector("#errors").innerHTML = problems.map(esc).join("<br>");
+        return;
+      }
+      Object.assign(plan, { task: form.task.value.trim(), subject: form.subject.value, category: form.category.value,
+        duration: (to - from) * 60, repeat: form.repeat.value, when: `${localDay(stamp)} ${hhmm(stamp)}` });
+      if (plan.repeat === "Days") plan.days = [...days];
+      else delete plan.days;
+      if (!existing) data().plans.push({ id: uid(), ...plan });
+    }
+    timer.save();
+    dialog.close();
+    render();
+  });
+  dialog.showModal();
 }
 
 // ---------- calendar ----------
@@ -614,8 +701,8 @@ function monthView() {
     const seconds = totals[day] ?? 0;
     const share = Math.min(1, seconds / (settings().daily * 60));
     const scheduled = day >= today() && plans.some((p) => localDay(p.start) === day && !p.done);
-    const color = seconds ? `color-mix(in srgb, #6fbf73 ${Math.round(18 + 22 * share)}%, var(--panel))`
-      : scheduled ? "color-mix(in srgb, #e06c6c 20%, var(--panel))" : "var(--panel)";
+    const color = seconds ? `color-mix(in srgb, #9caf88 ${Math.round(20 + 22 * share)}%, var(--panel))`
+      : scheduled ? "color-mix(in srgb, #c98b78 22%, var(--panel))" : "var(--panel)";
     const rest = data().rests.includes(day) ? '<span class="muted" style="float:right;font-size:14px">Rest</span>' : "";
     return `<div class="tile ${day === today() ? "today" : ""} ${seconds ? "worked" : ""} ${scheduled && !seconds ? "planned" : ""}" data-day="${day}"
       title="${seconds ? `${focusText(seconds)} focused` : scheduled ? "Planned" : ""}" style="background:${color};${n === 0 ? `grid-column-start:${offset + 1}` : ""}">
@@ -631,16 +718,14 @@ function monthView() {
     const seconds = Object.entries(dailyTotals([row])).filter(([day]) => day >= first && day <= last)
       .reduce((sum, [, v]) => sum + v, 0);
     if (!seconds) continue;
-    if (row.subject) add(bySubject, row.subject, seconds);
+    add(bySubject, row.subject ?? "", seconds);
     if (row.category) add(byCategory, row.category, seconds);
     add(byActivity, sessionTitle(row), seconds);
   }
   const subjectRow = (id) => data().subjects.find((s) => s.id === id) ?? { name: "Deleted subject", color: currentLook().muted };
-  const group = (title, map, item) => map.size ? `<h3 class="history-day">${title}</h3>${[...map].sort((a, b) => b[1] - a[1]).map(([key, seconds]) =>
+  const group = (title, map, item) => map.size ? `${title ? `<h3 class="history-day">${title}</h3>` : ""}${[...map].sort((a, b) => b[1] - a[1]).map(([key, seconds]) =>
     `<div class="card"><div class="grow">${item(key)}</div><b>${focusText(seconds)}</b></div>`).join("")}` : "";
-  const history = group("By subject", bySubject, (id) => tag(subjectRow(id)))
-    + group("By category", byCategory, (id) => tag(categoryRow(id)))
-    + group("By activity", byActivity, (title) => esc(title));
+  const history = group("", bySubject, (id) => id ? tag(subjectRow(id)) : '<span class="muted">No subject</span>');
   document.getElementById("cal-body").innerHTML = `<div class="month">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => `<div class="head">${w}</div>`).join("")}${tiles}</div>
     <h2>Planned blocks</h2>
     ${upcoming.length ? upcoming.map(planCard).join("") : '<p class="muted">Nothing planned for the next 7 days.</p>'}
@@ -673,7 +758,7 @@ function startPlan(plan) {
     setNotice("Finish the current timer before starting a planned block.");
     return;
   }
-  command("START FOCUS", { task: plan.task, category: plan.category, duration: plan.duration, plan: plan.key });
+  command("START FOCUS", { task: plan.task, subject: plan.subject ?? "", category: plan.category, duration: plan.duration, plan: plan.key });
   navigate("Timer");
 }
 

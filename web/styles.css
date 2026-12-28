@@ -222,7 +222,7 @@ dialog h2 { margin: 0; }
 .picker-button { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; cursor: pointer; }
 .picker-button .chevron { width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
   transform: rotate(45deg) translateY(-3px); flex-shrink: 0; }
-.picker-list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0; max-height: 280px; overflow-y: auto;
+.picker-list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0; 
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius, 8px); padding: 6px;
   display: flex; flex-direction: column; gap: 2px; box-shadow: 0 10px 28px rgba(0, 0, 0, .28); }
 .picker-list[hidden] { display: none; }
@@ -238,3 +238,11 @@ dialog h2 { margin: 0; }
 
 .history-day { font-size: 15px; color: var(--muted); margin: 14px 0 6px; font-weight: 600; }
 #day-history { margin-top: 18px; }
+
+.time-range { display: flex; align-items: center; gap: 8px; }
+.time-range .field { width: 96px; text-align: center; }
+.week-strip { display: flex; gap: 6px; }
+.week-strip[hidden] { display: none; }
+.day-toggle { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+  cursor: pointer; font-weight: 600; }
+.day-toggle[aria-pressed="true"] { background: var(--focus); border-color: var(--focus); color: var(--on-focus, #171822); }

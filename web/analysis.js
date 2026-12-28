@@ -103,6 +103,19 @@ export function dayBlocks(sessions, iso) {
   return blocks.sort((a, b) => a.start - b.start);
 }
 
+export function planDays(plan, originWeekday) {
+  // The weekdays a plan repeats on, Monday = 0. Older "Weekly" plans repeat on their first day.
+  return { Daily: [0, 1, 2, 3, 4, 5, 6], Weekdays: [0, 1, 2, 3, 4], Weekends: [5, 6], Weekly: [originWeekday],
+    Days: plan.days ?? [] }[plan.repeat] ?? [];
+}
+
+function repeatsOn(plan, delta, weekday) {
+  if (plan.repeat === "Once") return delta === 0;
+  if (plan.repeat === "Every 2 days") return delta % 2 === 0;
+  const originWeekday = ((weekday - delta) % 7 + 7) % 7;
+  return planDays(plan, originWeekday).includes(weekday);
+}
+
 export function occurrences(data, first, last) {
   const done = new Set(data.sessions.filter((r) => r.plan && r.status === "completed").map((r) => r.plan));
   const result = [];
@@ -115,8 +128,7 @@ export function occurrences(data, first, last) {
       const delta = daysBetween(day0, day);
       if (delta < 0) continue;
       const weekday = (parseDay(day).getDay() + 6) % 7;
-      if (delta !== 0 && !(plan.repeat === "Daily" || (plan.repeat === "Weekdays" && weekday < 5)
-          || (plan.repeat === "Weekly" && delta % 7 === 0))) continue;
+      if (!repeatsOn(plan, delta, weekday)) continue;
       const start = parseDay(day);
       start.setHours(hh, mm);
       const key = `${plan.id}/${day}`;
