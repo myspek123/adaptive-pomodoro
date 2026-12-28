@@ -142,6 +142,16 @@ check(await run(`document.querySelector("#state-label").textContent`) === "Work 
 await run(`document.querySelector('[data-action="RESUME"]').click()`);
 await run(`pomodoro.timer.data.timer.accrued += 600; pomodoro.timer.save()`);
 await sleep(400);
+check(await run(`[...document.querySelectorAll("#actions button")].map((b) => b.textContent).join(",")`) === "PAUSE,END WORK,TAKE BREAK",
+  "the Timer offers TAKE BREAK and no long break before an hour of work");
+check(await run(`document.querySelector("#earned").textContent.includes("Long break in")`), "the Timer says when the long break unlocks");
+await run(`document.querySelector('[data-page="Calendar"]').click(); document.querySelector('[data-span="Day"]').click()`);
+await sleep(300);
+check(await run(`document.querySelector("#day-history").textContent.includes("In progress")
+  && [...document.querySelectorAll(".timeline .block .l")].some((l) => l.textContent.includes("–now"))`),
+  "the running session shows in the calendar with its start time and no end");
+await run(`document.querySelector('[data-page="Timer"]').click()`);
+await sleep(300);
 await run(`window.__sessions = pomodoro.timer.data.sessions.length; document.querySelector('[data-action="TAKE SHORT BREAK"]').click()`);
 await sleep(400);
 check(await run(`document.querySelector("#state-label").textContent === "Short break"
@@ -250,6 +260,8 @@ await run(`document.querySelector('[data-page="Settings"]').click()`);
 await run(`document.querySelector('[data-section="Appearance"]').click()`);
 await run(`document.querySelector('[data-template="Paper"]').click()`);
 check(await run(`getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()`) === "#ece7dd", "a template applies immediately");
+check(await run(`document.querySelector(".footer-save").hidden && document.querySelectorAll('[data-look="digits"] option').length >= 8`),
+  "Appearance has no Save button and offers more timer digit fonts");
 await run(`{ const s = document.querySelector('[data-look="size"]'); s.value = "Large"; s.dispatchEvent(new Event("input", { bubbles: true })); }`);
 check(await run(`getComputedStyle(document.documentElement).fontSize`) === "18px", "text size changes immediately");
 await run(`{ const c = document.querySelector('[data-look="focus"]'); c.value = "#123456"; c.dispatchEvent(new Event("input", { bubbles: true })); }`);

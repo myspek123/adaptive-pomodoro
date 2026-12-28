@@ -1,4 +1,4 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import test from "node:test";
 
 import { addDays, clock, dailyTotals, dayBlocks, dayWindow, isoDate, occurrences, streaks } from "../analysis.js";
@@ -193,6 +193,25 @@ test("a repeating plan can drop single days or stop after a day", () => {
     skip: ["2026-12-23"], until: "2026-12-25" }] };
   const days = occurrences(data, "2026-12-21", addDays("2026-12-21", 6)).map((p) => isoDate(new Date(p.start * 1000)).slice(8));
   assert.deepEqual(days, ["21", "22", "24", "25"]);
+});
+
+test("short breaks never reduce the long break, which unlocks after the set work time", () => {
+  const env = setup();
+  env.timer.settings.long_after = 60;
+  env.timer.command("START FOCUS");
+  env.advance(30 * 60);
+  assert.deepEqual(env.timer.actions(), ["PAUSE", "END FOCUS", "TAKE SHORT BREAK"]);
+  const longBefore = env.timer.earnedSeconds("long");
+  env.timer.command("TAKE SHORT BREAK");
+  env.advance(120);
+  env.timer.command("END BREAK");
+  assert.equal(env.timer.earnedSeconds("long"), longBefore);
+  assert.equal(env.timer.earnedSeconds("short"), 360 - 120);
+  env.advance(30 * 60);
+  assert.ok(env.timer.actions().includes("TAKE LONG BREAK"));
+  assert.ok(env.timer.command("TAKE LONG BREAK"));
+  assert.equal(env.timer.remaining(), 1200);
+  assert.equal(env.timer.data.credit, 0);
 });
 
 test("weekday plans repeat Monday to Friday", () => {

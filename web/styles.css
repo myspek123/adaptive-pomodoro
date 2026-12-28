@@ -259,3 +259,9 @@ html.modal-open, html.modal-open body { overflow: hidden; }
 
 .delete-choices { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
 .delete-choices .btn { text-align: left; }
+
+/* Panels stand apart from the background in every template. */
+.card, .setting, .sections, .timer-card { border: 1px solid var(--line); }
+.tile { border: 1px solid var(--line); }
+.tile.today { border: 2px solid var(--focus); }
+.footer-save[hidden] { display: none; }

@@ -14,7 +14,12 @@ const FONTS = {
   Classic: 'Georgia, "Times New Roman", serif',
   Coder: 'Consolas, "Cascadia Mono", monospace',
 };
-const DIGITS = { Monospace: 'Consolas, "Cascadia Mono", monospace', "Same as text": "inherit", Bold: '"Arial Black", "Segoe UI", sans-serif' };
+const DIGITS = {
+  Monospace: 'Consolas, "Cascadia Mono", monospace', "Same as text": "inherit", Book: '"Times New Roman", Times, serif',
+  Classic: "Georgia, serif", Typewriter: '"Courier New", Courier, monospace', Rounded: '"Arial Rounded MT Bold", "Varela Round", "Segoe UI", sans-serif',
+  Narrow: '"Bahnschrift Condensed", "Arial Narrow", sans-serif', Light: '"Segoe UI Light", "Helvetica Neue", sans-serif',
+  Bold: '"Arial Black", "Segoe UI", sans-serif',
+};
 const SIZES = { Small: 14, Medium: 16, Large: 18, "Extra large": 20 };
 const CORNERS = { Sharp: 2, Soft: 8, Round: 16 };
 const look = (bg, panel, line, ink, muted, focus, brk, font = "Clean", size = "Medium", corners = "Soft", digits = "Monospace") =>
@@ -29,7 +34,7 @@ const THEMES = {
   Olive: look("#e6e5d7", "#f0f0e6", "#d2d1bf", "#33352a", "#6a6b5a", "#6b7744", "#94785c", "Book", "Medium", "Soft", "Same as text"),
   Moss: look("#e1e6db", "#ecf0e7", "#cad3c2", "#2e352f", "#637062", "#4d6b4e", "#9b7c5c", "Classic", "Medium", "Soft", "Same as text"),
   Honey: look("#eee6d3", "#f7f1e4", "#ddd0b3", "#3a3225", "#75694f", "#a77a33", "#6c8780", "Book", "Medium", "Soft", "Same as text"),
-  Fog: look("#e3e5e3", "#eef0ee", "#cfd3cf", "#33393a", "#666e6e", "#556f6e", "#97796a", "Classic", "Medium", "Soft", "Same as text"),
+  Fog: look("#d8dcd8", "#f4f6f4", "#bfc6bf", "#33393a", "#666e6e", "#556f6e", "#97796a", "Classic", "Medium", "Soft", "Same as text"),
   Heather: look("#e7e2e5", "#f1eef0", "#d5ccd2", "#363139", "#6e6670", "#7a6386", "#7f9478", "Book", "Medium", "Soft", "Same as text"),
   Linen: look("#e8e3da", "#f1ede6", "#d3cbbd", "#3a352f", "#736b60", "#8a5c43", "#5d7686", "Classic", "Medium", "Soft", "Same as text"),
 };
@@ -82,6 +87,27 @@ function categoryRow(id) {
 
 function subjectName(id) {
   return data().subjects.find((subject) => subject.id === id)?.name ?? "";
+}
+
+function liveSessions() {
+  // Saved sessions plus the one running now, so the streak and calendar update while you work.
+  const s = timer.state;
+  if (s.kind !== "focus" || !["running", "paused", "break"].includes(s.phase)) return data().sessions;
+  const now = Date.now() / 1000;
+  const breaks = [...(s.breaks ?? []), ...(s.phase === "break" ? [[s.brk.start, now]] : [])];
+  return [...data().sessions, { id: s.id, start: s.start, end: now, actual: timer.elapsed(), planned: 0,
+    break_seconds: breaks.reduce((sum, [a, b]) => sum + b - a, 0), pauses: s.pauses.map(([a, b]) => [a, b ?? now]),
+    breaks, status: "running", task: "", subject: "", category: "", ...s.details, live: true }];
+}
+
+function rowColor(row) {
+  // Calendar and History use the subject's color.
+  return data().subjects.find((item) => item.id === row.subject)?.color
+    ?? (row.category ? categoryRow(row.category).color : currentLook().muted);
+}
+
+function darker(hex, amount = 0.28) {
+  return "#" + [1, 3, 5].map((n) => pad(Math.round(parseInt(hex.slice(n, n + 2), 16) * (1 - amount)).toString(16))).join("");
 }
 
 function sessionTitle(row) {
@@ -216,7 +242,7 @@ function timerView() {
         ${picker("subjects", "subject", subject)}
         <label id="category-label">Category</label>
         ${picker("categories", "category", category)}
-        ${streakHtml()}
+        <div id="streak">${streakHtml()}</div>
         ${upcoming ? `<h2>Next planned block</h2><div>${esc(upcoming.task || "Work block")}</div>
           <div class="muted">${fullDate(localDay(upcoming.start))} ${hhmm(upcoming.start)}</div>` : ""}
         <div class="hint">Ctrl+Space starts, pauses or resumes</div>
@@ -286,7 +312,7 @@ document.addEventListener("click", (e) => { if (!e.target.closest(".picker")) op
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") openPicker(null); });
 
 function streakHtml() {
-  const totals = dailyTotals(data().sessions);
+  const totals = dailyTotals(liveSessions());
   const day = today();
   const goal = settings().daily * 60;
   const [current, longest] = streaks(totals, data().rests, goal, day);
@@ -329,7 +355,8 @@ function paintTimer() {
   const short = timer.earnedSeconds("short");
   if (onBreak) earned.textContent = `Work so far ${clock(timer.elapsed())}`;
   else if (settings().earned_breaks && short >= 1) {
-    earned.textContent = `Break available   Short ${clock(timer.earnedSeconds("short"))}   Long ${clock(timer.earnedSeconds("long"))}`;
+    const left = timer.longWorkLeft();
+    earned.textContent = `Break ${clock(short)}   ·   ${left ? `Long break in ${focusText(left)}` : `Long break ${clock(timer.earnedSeconds("long"))}`}`;
   } else earned.textContent = "";
   const actions = timer.actions();
   const details = s.details ?? {};
@@ -338,7 +365,7 @@ function paintTimer() {
   ui.signature = signature;
   document.getElementById("state-label").textContent = label;
   document.getElementById("actions").innerHTML = actions.map((a) =>
-    `<button class="btn action" data-action="${a}">${a.replace("FOCUS", "WORK")}</button>`).join("");
+    `<button class="btn action" data-action="${a}">${a === "TAKE SHORT BREAK" ? "TAKE BREAK" : a.replace("FOCUS", "WORK")}</button>`).join("");
   const named = details.task || details.subject || details.category;
   document.getElementById("session-label").textContent = kind === "focus" && named ? sessionTitle(details) : "";
 }
@@ -377,13 +404,19 @@ function historyView(target) {
 
 function editFromList(e) {
   const id = e.target.closest("[data-edit]")?.dataset.edit;
-  if (id) editSession(data().sessions.find((r) => r.id === id));
+  if (id) openSession(id);
+}
+
+function openSession(id) {
+  const row = data().sessions.find((r) => r.id === id);
+  if (row) editSession(row);
+  else setNotice("This work block is still running. End it to edit it.");
 }
 
 function sessionsOn(day) {
   // A calendar day runs 07:00 to 07:00, the same as the Day view.
   const [begin, finish] = dayWindow(day);
-  return data().sessions.filter((r) => r.start >= begin && r.start < finish).sort((a, b) => a.start - b.start);
+  return liveSessions().filter((r) => r.start >= begin && r.start < finish).sort((a, b) => a.start - b.start);
 }
 
 function dayHistory(days) {
@@ -399,16 +432,16 @@ function dayHistory(days) {
 }
 
 function sessionCard(row) {
-  const cat = categoryRow(row.category);
   const day = localDay(row.start);
-  const end = localDay(row.end) === day ? hhmm(row.end) : `${fullDate(localDay(row.end))} ${hhmm(row.end)}`;
+  const end = row.live ? "now" : localDay(row.end) === day ? hhmm(row.end) : `${fullDate(localDay(row.end))} ${hhmm(row.end)}`;
+  const status = row.live ? "In progress" : row.status[0].toUpperCase() + row.status.slice(1);
   return `<div class="card">
     <div class="grow">
       <div class="title">${esc(sessionTitle(row))}</div>
-      <div><span class="swatch" style="background:${esc(cat.color)}"></span>${fullDate(day)} · ${row.status[0].toUpperCase() + row.status.slice(1)}</div>
-      <div class="muted">${hhmm(row.start)} to ${end} · ${focusText(row.actual)} worked · ${row.pauses.length} pauses · ${focusText(row.break_seconds)} break</div>
+      <div><span class="swatch" style="background:${esc(rowColor(row))}"></span>${fullDate(day)} · ${status}</div>
+      <div class="muted">${hhmm(row.start)} to ${end} · ${focusText(row.actual)} worked · ${focusText(row.break_seconds)} break</div>
     </div>
-    <button class="btn icon" data-edit="${esc(row.id)}" title="Edit session" aria-label="Edit session">✏️</button>
+    ${row.live ? "" : `<button class="btn icon" data-edit="${esc(row.id)}" title="Edit session" aria-label="Edit session">✏️</button>`}
   </div>`;
 }
 
@@ -762,7 +795,7 @@ function monthView() {
   const first = isoDate(new Date(d.getFullYear(), d.getMonth(), 1));
   const count = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
   const last = addDays(first, count - 1);
-  const totals = dailyTotals(data().sessions);
+  const totals = dailyTotals(liveSessions());
   const plans = occurrences(data(), first, last).sort((a, b) => a.start - b.start);
   const upcoming = occurrences(data(), today(), addDays(today(), 6))
     .filter((p) => !p.done && p.start + p.duration >= Date.now() / 1000).sort((a, b) => a.start - b.start);
@@ -785,7 +818,7 @@ function monthView() {
   const byCategory = new Map();
   const byActivity = new Map();
   const add = (map, key, seconds) => map.set(key, (map.get(key) ?? 0) + seconds);
-  for (const row of data().sessions) {
+  for (const row of liveSessions()) {
     const seconds = Object.entries(dailyTotals([row])).filter(([day]) => day >= first && day <= last)
       .reduce((sum, [, v]) => sum + v, 0);
     if (!seconds) continue;
@@ -836,7 +869,7 @@ function startPlan(plan) {
 function timeline(days) {
   // Google Calendar style columns. Busy hours get room; empty hours fold into thin bands.
   const windows = days.map((d) => dayWindow(d));
-  const blocks = days.map((d) => dayBlocks(data().sessions, d));
+  const blocks = days.map((d) => dayBlocks(liveSessions(), d));
   const plans = days.map((d, i) => occurrences(data(), d, d).filter((p) => p.start >= windows[i][0] && p.start < windows[i][1]));
   const totals = { focus: 0, pause: 0, break: 0 };
   blocks.flat().forEach((b) => { totals[b.kind] += b.end - b.start; });
@@ -913,7 +946,7 @@ function drawTimeline(box, days, windows, blocks, plans) {
       events.push({ top, bottom: top + height, height, render });
     };
     for (const plan of plans[i]) {
-      const cat = categoryRow(plan.category);
+      const cat = { color: rowColor(plan) };
       const top = yOf(plan.start - begin);
       const bottom = yOf(plan.start + plan.duration - begin);
       addEvent(top, bottom, 26, (left, w, top, height) =>
@@ -929,9 +962,10 @@ function drawTimeline(box, days, windows, blocks, plans) {
         const top = yOf(block.start - begin);
         const when = `${hhmm(block.start)}–${hhmm(block.end)}`;
         const length = focusText(block.end - block.start);
+        const shade = darker(rowColor(row));
         addEvent(top, yOf(block.end - begin), 26, (left, w, top, height) =>
           parts.push(`<div class="break-block" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
-          style="left:${left}px;width:${w}px;top:${top}px;height:${height}px">Break ${length} · ${when}</div>`));
+          style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;background:${shade};border-color:${shade};color:${inkOn(shade)}">Break ${length} · ${when}</div>`));
         continue;
       }
       if (!sessions.has(row.id)) sessions.set(row.id, { row, start: block.start, end: block.end, inner: [] });
@@ -941,9 +975,10 @@ function drawTimeline(box, days, windows, blocks, plans) {
       if (kind === "break") entry.inner.push(block);
     }
     for (const { row, start, end, inner } of sessions.values()) {
-      const cat = categoryRow(row.category);
+      const cat = { color: rowColor(row) };
+      const shade = darker(cat.color);
       const title = sessionTitle(row);
-      const span = `${hhmm(row.start)}–${hhmm(row.end)}`;
+      const span = `${hhmm(row.start)}–${row.live ? "now" : hhmm(row.end)}`;
       const detail = `${span} · ${focusText(row.actual)}`;
       addEvent(yOf(start - begin), yOf(end - begin), 44, (left, w, displayTop, height) => {
         parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(title)} · ${detail}"
@@ -955,7 +990,7 @@ function drawTimeline(box, days, windows, blocks, plans) {
           const top = Math.max(displayTop + 40, yOf(b.start - begin));
           const bottom = Math.min(displayTop + height - 2, Math.max(yOf(b.end - begin), top + 22));
           if (bottom - top >= 18) parts.push(`<div class="break-block inner" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
-            style="left:${left + 10}px;width:${w - 20}px;top:${top}px;height:${bottom - top}px">Break ${length} · ${when}</div>`);
+            style="left:${left + 10}px;width:${w - 20}px;top:${top}px;height:${bottom - top}px;background:${shade};border-color:${shade};color:${inkOn(shade)}">Break ${length} · ${when}</div>`);
         }
       });
     }
@@ -987,7 +1022,7 @@ function drawTimeline(box, days, windows, blocks, plans) {
   box.innerHTML = parts.join("");
   box.onclick = (e) => {
     const edit = e.target.closest("[data-edit]")?.dataset.edit;
-    if (edit) return editSession(data().sessions.find((r) => r.id === edit));
+    if (edit) return openSession(edit);
     const planKey = e.target.closest("[data-plan-edit]")?.dataset.planEdit;
     if (planKey) return openPlan(planKey);
     const day = e.target.closest("[data-day]")?.dataset.day;
@@ -1218,6 +1253,7 @@ function deleteListItem(kind, item) {
 // ---------- settings ----------
 
 const HINTS = {
+  long_after: "Work time, in hours and minutes, before the long break becomes available. Short breaks never use it up.",
   short_work: "Minutes of work that earn the short break on the right. Shorter work earns a share.",
   long_work: "Minutes of work that earn the long break on the right. Shorter work earns a share.",
   countdown: "Seconds between pressing Start and the timer beginning. 0 starts right away.",
@@ -1250,7 +1286,9 @@ function settingsView() {
     <div class="control">For every <input class="field small" name="${kind}_work" aria-label="Work minutes for ${kind} break" value="${s[`${kind}_work`]}"> min work, allow
     <input class="field small" name="${kind}_earn" aria-label="Earned ${kind} break minutes" value="${s[`${kind}_earn`]}"> min break</div></div>`;
   const sections = {
-    Timer: earn("short", "Short break earned") + earn("long", "Long break earned") + number("countdown", "Countdown before starting (seconds)"),
+    Timer: earn("short", "Break earned") + earn("long", "Long break earned")
+      + number("long_after", "Long break unlocks after", `${Math.floor(s.long_after / 60)}:${pad(s.long_after % 60)}`)
+      + number("countdown", "Countdown before starting (seconds)"),
     Alerts: choice("end_sound", "Break over sound", ALERT_TONES)
       + choice("beeps", "Beeps", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) + choice("beep_speed", "Beep speed", BEEP_SPEEDS)
       + row("volume", "Sound volume", `<input type="range" name="volume" min="0" max="100" value="${s.volume}"><span id="vol">${s.volume}%</span>`)
@@ -1281,6 +1319,7 @@ function settingsView() {
     main.querySelectorAll("[data-page-section]").forEach((p) => { p.hidden = p.dataset.pageSection !== name; });
     const tool = tools[name];
     form.hidden = Boolean(tool);
+    form.querySelector(".footer-save").hidden = name === "Appearance";
     toolPanel.hidden = !tool;
     if (tool) tool(toolPanel);
   }
@@ -1324,6 +1363,10 @@ function settingsView() {
     if (!(proposed.weekly >= 1 && proposed.weekly <= 10080))
       problems.push("Weekly work goal: enter hours:minutes, such as 10:00.");
     proposed.reminder_chosen = true;
+    const unlock = /^(\d+):(\d{2})$/.exec(form.long_after.value.trim());
+    proposed.long_after = unlock && Number(unlock[2]) < 60 ? Number(unlock[1]) * 60 + Number(unlock[2]) : NaN;
+    if (!(proposed.long_after >= 1 && proposed.long_after <= 1440))
+      problems.push("Long break unlocks after: enter hours:minutes, such as 1:00.");
     if (problems.length) {
       main.querySelector("#errors").innerHTML = problems.map(esc).join("<br>");
       return;
@@ -1394,6 +1437,17 @@ function pulse() {
   if (ui.page === "Timer") {
     if (data().sessions.length !== before) timerView();
     else paintTimer();
+  }
+  const working = ["running", "paused", "break"].includes(timer.state.phase);
+  const minute = Math.floor(Date.now() / 60000);
+  if (working && ui.page === "Timer" && Date.now() - (ui.streakAt ?? 0) > 10000) {
+    ui.streakAt = Date.now();
+    const box = document.getElementById("streak");
+    if (box) box.innerHTML = streakHtml();
+  }
+  if (working && ui.page === "Calendar" && !dialog.open && ui.calendarMinute !== minute) {
+    if (ui.calendarMinute !== undefined) render();
+    ui.calendarMinute = minute;
   }
   const s = settings();
   const hour = new Date().getHours();

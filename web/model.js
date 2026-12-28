@@ -16,7 +16,7 @@ export const DEFAULTS = {
   beeps: 3, beep_speed: "Quick",
   notifications: true, theme: "Paper", daily: 30, weekly: 120, reminder: 19,
   mission: "Show up 3 days", earned_breaks: true,
-  short_work: 25, short_earn: 5, long_work: 30, long_earn: 10, keep_awake: true, sleep_from: 2, sleep_to: 7,
+  short_work: 25, short_earn: 5, long_work: 30, long_earn: 10, keep_awake: true, long_after: 60, sleep_from: 2, sleep_to: 7,
 };
 
 export function alertPreferences(settings) {
@@ -63,6 +63,8 @@ export function normalize(raw) {
   data.subjects.forEach((subject, i) => { subject.color ??= COLORS[(i + 2) % COLORS.length]; });
   data.count ??= 0;
   data.credit ??= 0;
+  // Short and long breaks are earned separately: credit for short, long_credit for long.
+  data.long_credit ??= data.credit;
   data.presets ??= {};
   data.reminder_day ??= "";
   if (!previous.reminder_chosen && !previous.reminder) data.settings.reminder = 19;
@@ -116,14 +118,23 @@ export class Timer {
     return s.accrued + extra;
   }
 
+  unbanked(now) {
+    const s = this.state;
+    return s.kind === "focus" && s.config?.earned_breaks ? this.elapsed(now) - (s.banked ?? 0) : 0;
+  }
+
   earnedSeconds(kind, now) {
-    // Credit is focus time not yet spent on breaks. A running break spends it as it goes.
+    // Each break kind has its own pool of work time. A running break spends only its own pool.
     const s = this.state;
     now ??= this.clock();
-    let credit = this.data.credit;
-    if (s.kind === "focus" && s.config?.earned_breaks) credit += this.elapsed(now) - (s.banked ?? 0);
-    if (s.phase === "break") credit -= Math.max(0, now - s.brk.start) * s.brk.ratio;
-    return Math.max(0, Math.floor(credit / breakRatio(this.settings, kind)));
+    let pool = (kind === "short" ? this.data.credit : this.data.long_credit) + this.unbanked(now);
+    if (s.phase === "break" && s.brk.kind === kind) pool -= Math.max(0, now - s.brk.start) * s.brk.ratio;
+    return Math.max(0, Math.floor(pool / breakRatio(this.settings, kind)));
+  }
+
+  longWorkLeft(now) {
+    // Work still needed before the long break unlocks; 0 means it is available.
+    return Math.max(0, this.settings.long_after * 60 - (this.data.long_credit + this.unbanked(now)));
   }
 
   bank(now) {
@@ -131,6 +142,7 @@ export class Timer {
     const s = this.state;
     const elapsed = this.elapsed(now);
     this.data.credit += elapsed - (s.banked ?? 0);
+    this.data.long_credit += elapsed - (s.banked ?? 0);
     s.banked = elapsed;
   }
 
@@ -140,6 +152,8 @@ export class Timer {
     else s.accrued += Math.max(0, now - s.resumed);
     s.resumed = now;
     this.bank(now);
+    // The long break is the reward: it replaces any short break time still waiting.
+    if (kind === "long") this.data.credit = 0;
     const planned = this.earnedSeconds(kind, now);
     Object.assign(s, { phase: "break", brk: { kind, start: now, deadline: now + planned, ratio: breakRatio(this.settings, kind), warned: false } });
   }
@@ -148,7 +162,8 @@ export class Timer {
     // Focus picks up again from the moment the break ends.
     const s = this.state;
     const used = Math.max(0, at - s.brk.start);
-    this.data.credit = Math.max(0, this.data.credit - used * s.brk.ratio);
+    const pool = s.brk.kind === "short" ? "credit" : "long_credit";
+    this.data[pool] = Math.max(0, this.data[pool] - used * s.brk.ratio);
     if (used >= 1) (s.breaks ??= []).push([s.brk.start, at]);
     delete s.brk;
     Object.assign(s, { phase: "running", resumed: at });
@@ -157,7 +172,7 @@ export class Timer {
   keepBreakTime(keep) {
     // After END FOCUS: keep the leftover break time for the next focus, or clear it.
     if (keep) this.data.credit_until = this.clock() + 3600;
-    else { this.data.credit = 0; delete this.data.credit_until; }
+    else { this.data.credit = 0; this.data.long_credit = 0; delete this.data.credit_until; }
     this.save();
   }
 
@@ -296,6 +311,7 @@ export class Timer {
     if (action === "TAKE SHORT BREAK" || action === "TAKE LONG BREAK") {
       const target = action === "TAKE SHORT BREAK" ? "short" : "long";
       if (kind !== "focus" || !["running", "paused"].includes(phase) || this.earnedSeconds(target, now) < 1) return false;
+      if (target === "long" && this.longWorkLeft(now) > 0) return false;
       this.startBreak(target, now);
       this.save();
       return true;
@@ -304,7 +320,7 @@ export class Timer {
       this.save();
       return true;
     } else if (action === "START FOCUS" && phase === "idle") {
-      if (this.data.credit_until && now > this.data.credit_until) this.data.credit = 0;
+      if (this.data.credit_until && now > this.data.credit_until) { this.data.credit = 0; this.data.long_credit = 0; }
       delete this.data.credit_until;
       this.queue("focus", now, details, null, true);
     } else if (action === "START BREAK" && phase === "ready" && kind !== "focus") {
@@ -352,8 +368,9 @@ export class Timer {
     const s = this.state;
     const { phase, kind } = s;
     const cfg = phase === "ready" ? this.settings : (s.config ?? this.settings);
-    const breaks = ["short", "long"].filter((k) => this.settings.earned_breaks && this.earnedSeconds(k) >= 1)
-      .map((k) => `TAKE ${k.toUpperCase()} BREAK`);
+    // A short break when earned; the long break only once enough work has built up.
+    const breaks = ["short", "long"].filter((k) => this.settings.earned_breaks && this.earnedSeconds(k) >= 1
+      && (k === "short" || this.longWorkLeft() === 0)).map((k) => `TAKE ${k.toUpperCase()} BREAK`);
     if (phase === "idle") return ["START FOCUS"];
     if (phase === "countdown") return ["CANCEL COUNTDOWN"];
     if (kind === "focus" && phase === "break") return ["END BREAK", "END FOCUS"];
