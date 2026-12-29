@@ -1,4 +1,4 @@
-﻿# Adaptive Pomodoro
+# Adaptive Pomodoro
 
 Copy **Adaptive Pomodoro.exe** from the **Windows** folder to the destination Windows 10 or 11 PC and open it there. The x64 build includes Python and Tk and uses the signed-in user's local app data automatically. No environment variables or installer are required. The executable is unsigned, so destination security policies may affect whether it can run.
 
@@ -60,3 +60,4 @@ The `web` folder is the browser app for phone and PC. Stage 1 saves on the devic
 - Start on this PC: double-click `Start web version.cmd`, or open http://127.0.0.1:8791/ while it runs.
 - Tests: `node --test tests/model.test.mjs` (timer rules) and `node tests/browser-check.mjs http://127.0.0.1:8791/ <screenshot folder>` (clicks every screen in headless Chrome).
 - Keep screen on: uses the browser Screen Wake Lock, which Chrome on Android supports while the app is open and visible.
+- SWITCH TASK (agreed 29.12.2026): change task mid-session without stopping the clock; the work block records each part with its own minutes, the calendar shows one block with a stripe per task, History lists the parts.

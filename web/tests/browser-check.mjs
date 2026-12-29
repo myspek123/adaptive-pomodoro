@@ -1,4 +1,4 @@
-﻿// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
+// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
 // Usage: node tests/browser-check.mjs <app url> <screenshot folder>
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -412,6 +412,10 @@ await run(`(() => {
 })()`);
 await sleep(300);
 check(await run(`pomodoro.timer.data.tasks.length`) === 4, "Import from Notion adds the tasks");
+check(await run(`!document.querySelector("#import-notion")`), "the Tasks screen has no import button");
+await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="Data"]').click()`);
+check(await run(`document.querySelector("#import-notion")?.textContent === "Choose CSV"`), "Import from Notion lives in Settings, Data");
+await run(`document.querySelector('[data-page="Tasks"]').click()`);
 check(await run(`(() => { const names = [...document.querySelectorAll("#task-list .task-name")].map((n) => n.textContent);
   return names.indexOf("Paper 2") < names.indexOf("Worksheet") && !names.includes("Lab Report"); })()`),
   "on the same due date the Summative comes before the Homework, and done tasks are hidden");

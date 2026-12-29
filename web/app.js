@@ -1,4 +1,4 @@
-﻿import {
+import {
   addDays, clock, dailyTotals, planDays, dayBlocks, dayWindow, focusText, fullDate, hhmm, isoDate, localDay,
   occurrences, parseDay, ranked, streaks, today, weekStart,
 } from "./analysis.js";
@@ -922,7 +922,6 @@ function tasksView() {
       <div class="calendar-views" role="group" aria-label="Show">${["To do", "Done"].map((v) =>
         `<button class="view-button" data-task-view="${v}" aria-pressed="${v === ui.taskView}">${v}</button>`).join("")}</div>
       <span class="spacer"></span>
-      <button class="btn" id="import-notion">Import from Notion</button><input type="file" id="notion-file" accept=".csv" hidden>
       <button class="btn primary" id="add-task">+ Task</button></div>
     <div id="task-list" style="margin-top:14px">${body || `<p class="muted">${ui.taskView === "Done" ? "Nothing done yet." : "No open tasks."}</p>`}</div>`;
   main.querySelector(".tasks-head").addEventListener("click", (e) => {
@@ -930,9 +929,6 @@ function tasksView() {
     if (view) { ui.taskView = view; tasksView(); }
   });
   main.querySelector("#add-task").onclick = () => editTask();
-  const file = main.querySelector("#notion-file");
-  main.querySelector("#import-notion").onclick = () => file.click();
-  file.onchange = async () => importNotion(await file.files[0].text());
   const list = main.querySelector("#task-list");
   list.addEventListener("change", (e) => {
     if (!e.target.matches("[data-done]")) return;
@@ -1449,7 +1445,12 @@ function dataView(target) {
       <button class="btn" id="backup">Save backup</button></div>
     <div class="card"><div class="grow"><div class="title">Restore a backup</div><div class="muted">Replaces the data on this device. Desktop backups work too.</div></div>
       <button class="btn" id="restore">Choose backup</button><input type="file" id="file" accept=".json" hidden></div>
+    <div class="card"><div class="grow"><div class="title">Import from Notion</div><div class="muted">Adds tasks from a Notion database CSV export</div></div>
+      <button class="btn" id="import-notion">Choose CSV</button><input type="file" id="notion-file" accept=".csv" hidden></div>
 `;
+  const notionFile = target.querySelector("#notion-file");
+  target.querySelector("#import-notion").onclick = () => notionFile.click();
+  notionFile.onchange = async () => importNotion(await notionFile.files[0].text());
   target.querySelector("#csv").onclick = exportCsv;
   target.querySelector("#backup").onclick = () => {
     download(`pomodoro-backup-${today()}.json`, JSON.stringify(data(), null, 1), "application/json");
