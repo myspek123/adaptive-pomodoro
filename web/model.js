@@ -46,6 +46,7 @@ function focusMetadata(details) {
     task: typeof details?.task === "string" ? details.task.trim() : "",
     subject: typeof details?.subject === "string" ? details.subject : "",
     category: typeof details?.category === "string" ? details.category : "",
+    task_id: typeof details?.task_id === "string" ? details.task_id : "",
   };
 }
 
@@ -59,7 +60,7 @@ export function normalize(raw) {
     earned_breaks: true, auto_break: false, auto_focus: false };
   for (const key of ["sound", "short_ratio", "long_ratio"]) delete data.settings[key];
   data.categories ??= CATEGORIES.map((name, i) => ({ id: String(i), name, color: COLORS[i] }));
-  for (const field of ["sessions", "plans", "rests", "subjects"]) data[field] ??= [];
+  for (const field of ["sessions", "plans", "rests", "subjects", "tasks"]) data[field] ??= [];
   data.subjects.forEach((subject, i) => { subject.color ??= COLORS[(i + 2) % COLORS.length]; });
   data.count ??= 0;
   data.credit ??= 0;
@@ -121,6 +122,15 @@ export class Timer {
   unbanked(now) {
     const s = this.state;
     return s.kind === "focus" && s.config?.earned_breaks ? this.elapsed(now) - (s.banked ?? 0) : 0;
+  }
+
+  balanceSeconds(kind, now) {
+    // Like earnedSeconds, but below zero after break overtime: the work still owed.
+    const s = this.state;
+    now ??= this.clock();
+    let pool = (kind === "short" ? this.data.credit : this.data.long_credit) + this.unbanked(now);
+    if (s.phase === "break" && s.brk.kind === kind) pool -= Math.max(0, now - s.brk.start) * s.brk.ratio;
+    return Math.trunc(pool / breakRatio(this.settings, kind));
   }
 
   earnedSeconds(kind, now) {

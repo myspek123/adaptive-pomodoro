@@ -79,11 +79,9 @@ export function dailyTotals(sessions) {
 }
 
 export function dayWindow(iso, startHour = DAY_START) {
-  // A calendar day shows midnight to 07:00 the next morning: late-night work appears on its own date
-  // and on the evening before.
+  // A calendar day is midnight to midnight; work that starts after midnight belongs to the next date.
   const begin = parseDay(iso);
   const finish = parseDay(addDays(iso, 1));
-  finish.setHours(startHour);
   return [begin.getTime() / 1000, finish.getTime() / 1000];
 }
 

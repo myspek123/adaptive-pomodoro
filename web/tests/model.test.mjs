@@ -155,20 +155,20 @@ test("desktop data loads and old ratios become minute pairs", () => {
   assert.ok(!("short_ratio" in s));
 });
 
-test("a day shows midnight to 07:00 next morning, so late-night work appears on both dates", () => {
+test("a day runs midnight to midnight; work after midnight belongs to the next date", () => {
   const day = "2026-12-21";
   const [begin, finish] = dayWindow(day);
   assert.equal(new Date(begin * 1000).getHours(), 0);
-  assert.equal(finish - begin, 31 * 3600);
+  assert.equal(finish - begin, 24 * 3600);
   const start = begin - 600;
   const row = { start, end: start + 3000, pauses: [[start + 1200, start + 1500]], breaks: [[start + 3000, start + 3300]] };
   const late = { start: finish - 300, end: finish + 300, pauses: [] };
   const blocks = dayBlocks([row, late], day).map((b) => [b.kind, b.start - begin, b.end - begin]);
   assert.deepEqual(blocks, [["focus", 0, 600], ["pause", 600, 900], ["focus", 900, 2400],
-    ["break", 2400, 2700], ["focus", 111300, 111600]]);
-  // Work from 00:11 to 02:11 on the 22nd shows on the 21st (late evening) and on the 22nd.
+    ["break", 2400, 2700], ["focus", 86100, 86400]]);
+  // Work from 00:11 to 02:11 on the 22nd shows only on the 22nd.
   const night = { start: begin + 86400 + 660, end: begin + 86400 + 660 + 7200, pauses: [] };
-  assert.equal(dayBlocks([night], "2026-12-21").length, 1);
+  assert.equal(dayBlocks([night], "2026-12-21").length, 0);
   assert.equal(dayBlocks([night], "2026-12-22").length, 1);
 });
 
@@ -272,6 +272,30 @@ test("a break under a minute is not recorded and counts as work", () => {
   assert.equal(env.timer.elapsed(), 630);
   env.timer.command("END FOCUS");
   assert.deepEqual(env.timer.data.sessions[0].breaks, []);
+});
+
+test("the break balance goes negative after overtime", () => {
+  const env = setup();
+  env.timer.command("START FOCUS");
+  env.advance(25 * 60);
+  env.timer.command("TAKE SHORT BREAK");
+  env.advance(400);
+  env.timer.command("END BREAK");
+  assert.equal(env.timer.balanceSeconds("short"), -100);
+  assert.equal(env.timer.earnedSeconds("short"), 0);
+});
+
+test("a Notion export becomes tasks with subject, types, due date, notes and done", async () => {
+  const { notionTasks, sortTasks } = await import("../tasks.js");
+  const csv = 'Name,Subject,Type,Due,Notes,Done\n"Lab Report",Physics - HL/SL,Summative,"December 15, 2026",,Yes\n'
+    + '"Go over notes, update",History - HL,"Catch-up, Homework","January 1, 2027","Line one",No\n';
+  const tasks = notionTasks(csv);
+  assert.deepEqual(tasks.map((t) => [t.name, t.subject, t.types.join("|"), t.due, t.done]),
+    [["Lab Report", "Physics - HL/SL", "Summative", "2026-12-15", true], ["Go over notes, update", "History - HL", "Catch-up|Homework", "2027-01-01", false]]);
+  const rank = { s: 0, h: 2 };
+  const sorted = sortTasks([{ name: "B", due: "2027-01-04", category: "h" }, { name: "A", due: "2027-01-04", category: "s" },
+    { name: "C", due: "2027-01-02", category: "h" }], (c) => rank[c]);
+  assert.deepEqual(sorted.map((t) => t.name), ["C", "A", "B"]);
 });
 
 test("weekday plans repeat Monday to Friday", () => {

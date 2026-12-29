@@ -1,4 +1,4 @@
-// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
+﻿// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
 // Usage: node tests/browser-check.mjs <app url> <screenshot folder>
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -94,7 +94,7 @@ await sleep(2500);
 
 check(await run(`document.querySelector("#nav").textContent.includes("Settings")`), "navigation shows every screen");
 check(await run(`getComputedStyle(document.querySelector("#menu-toggle")).display === "none"
-  && [...document.querySelectorAll("#nav .screen-link")].map((tab) => tab.textContent).join(",") === "Timer,Calendar,Settings"`),
+  && [...document.querySelectorAll("#nav .screen-link")].map((tab) => tab.textContent).join(",") === "Timer,Tasks,Calendar,Settings"`),
   "desktop shows the four requested tabs in order");
 check(await run(`pomodoro.timer.settings.short_work === 25 && pomodoro.timer.settings.long_earn === 10`), "old ratio settings became minute pairs");
 check(await run(`document.querySelector(".streak-number").textContent.trim()`) === "3 days", "streak counts the three sample days");
@@ -399,6 +399,55 @@ await run(`window.confirm = () => true; document.querySelector('[data-list="subj
 check(await run(`pomodoro.timer.data.subjects.length === 0 && pomodoro.timer.data.sessions.every((r) => !r.subject)`),
   "deleting a subject in use clears it from its sessions");
 
+// Tasks: Notion import, priority, done, Timer suggestions, deadlines on the calendar.
+await run(`(() => {
+  const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }); };
+  const csv = "Name,Subject,Type,Due,Notes,Done\\n"
+    + '"Worksheet",History - SL,Homework,"' + day(2) + '",,No\\n'
+    + '"Paper 2",History - SL,Summative,"' + day(2) + '","Bring notes",No\\n'
+    + '"Lab Report",Physics - HL/SL,Summative,"' + day(-3) + '",,Yes\\n'
+    + '"Bibliography",EE,Project,"' + day(1) + '",,No\\n';
+  pomodoro.importNotion(csv);
+  document.querySelector('[data-page="Tasks"]').click();
+})()`);
+await sleep(300);
+check(await run(`pomodoro.timer.data.tasks.length`) === 4, "Import from Notion adds the tasks");
+check(await run(`(() => { const names = [...document.querySelectorAll("#task-list .task-name")].map((n) => n.textContent);
+  return names.indexOf("Paper 2") < names.indexOf("Worksheet") && !names.includes("Lab Report"); })()`),
+  "on the same due date the Summative comes before the Homework, and done tasks are hidden");
+await shot("11-tasks");
+await run(`document.querySelector('[data-task-view="Done"]').click()`);
+check(await run(`[...document.querySelectorAll("#task-list .task-name")].map((n) => n.textContent).join(",")`) === "Lab Report", "Done shows finished tasks");
+await run(`document.querySelector('[data-task-view="To do"]').click();
+  const box = [...document.querySelectorAll("#task-list .task-row")].find((r) => r.textContent.includes("Worksheet")).querySelector("[data-done]");
+  box.checked = true; box.dispatchEvent(new Event("change", { bubbles: true }));`);
+check(await run(`pomodoro.timer.data.tasks.find((t) => t.name === "Worksheet").done === true`), "ticking a task marks it done");
+await run(`document.querySelector('[data-page="Timer"]').click()`);
+await run(`document.querySelector("#task").dispatchEvent(new Event("focus"))`);
+check(await run(`!document.querySelector("#suggest").hidden && document.querySelector("#suggest").textContent.includes("Paper 2")`),
+  "What are you working on? suggests the most urgent open tasks");
+await run(`[...document.querySelectorAll("#suggest [data-task]")].find((b) => b.textContent.includes("Paper 2")).click()`);
+check(await run(`document.querySelector("#task").value === "Paper 2" && document.querySelector("#subject .picker-button .tag")?.textContent === "History - SL"`),
+  "picking a suggestion fills in the task, subject and type");
+await run(`document.querySelector('[data-action="START FOCUS"]').click()`);
+await sleep(300);
+await run(`document.querySelector('[data-action="END FOCUS"]').click()`);
+await sleep(200);
+check(await run(`document.querySelector("dialog").open && document.querySelector("dialog h2").textContent === "Is it done?"`),
+  "END WORK on a task asks whether it is done");
+await run(`document.querySelector('dialog button[value="yes"]').click()`);
+check(await run(`pomodoro.timer.data.tasks.find((t) => t.name === "Paper 2").done === true`), "Mark as done ticks the task");
+await run(`if (document.querySelector("dialog").open) document.querySelector('dialog button[value="clear"]').click();
+  document.querySelector('[data-page="Calendar"]').click();`);
+await sleep(200);
+check(await run(`[...document.querySelectorAll(".month .due-chip")].some((c) => c.textContent === "Bibliography")`), "Month shows open tasks on their due day");
+await run(`document.querySelector('[data-cal-view="Deadlines"]').click()`);
+check(await run(`!document.querySelector(".month .tile .m") && document.querySelector(".month .due-chip") !== null`), "Deadlines view hides work time");
+await run(`document.querySelector('[data-cal-view="Work"]').click()`);
+check(await run(`!document.querySelector(".month .due-chip")`), "Work view hides deadlines");
+await run(`document.querySelector('[data-cal-view="Both"]').click()`);
+await shot("12-month-deadlines");
+
 // Phone width.
 await send("Emulation.setDeviceMetricsOverride", { width: 412, height: 915, deviceScaleFactor: 1, mobile: true });
 check(await run(`getComputedStyle(document.querySelector("#nav")).display === "none"
@@ -416,7 +465,7 @@ for (const page of ["Timer", "Calendar"]) {
 }
 await run(`document.querySelector('[data-span="Day"]').click()`);
 check(await run(shortSessionFits), "Day view keeps a four-minute session readable on a phone");
-check(await run(`document.querySelector(".timeline").getBoundingClientRect().top < 200
+check(await run(`document.querySelector(".timeline").getBoundingClientRect().top < 260
   && document.documentElement.scrollWidth <= innerWidth + 1`), "compact phone controls leave room for the Day timeline");
 await shot("7-phone-day");
 await run(`document.querySelector('[data-span="Week"]').click()`);

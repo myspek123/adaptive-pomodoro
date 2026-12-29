@@ -1,9 +1,10 @@
-import {
+﻿import {
   addDays, clock, dailyTotals, planDays, dayBlocks, dayWindow, focusText, fullDate, hhmm, isoDate, localDay,
   occurrences, parseDay, ranked, streaks, today, weekStart,
 } from "./analysis.js";
 import { ALERT_TONES, alertPreferences, BEEP_SPEEDS, COLORS, normalize, Timer, uid } from "./model.js";
 import { playAlert, unlockAudio } from "./sound.js";
+import { notionTasks, sortTasks, taskGroups, TYPE_COLORS, TYPE_ORDER } from "./tasks.js";
 
 const KEY = "adaptive-pomodoro";
 const FONTS = {
@@ -39,7 +40,7 @@ const THEMES = {
   Linen: look("#e8e3da", "#f1ede6", "#d3cbbd", "#3a352f", "#736b60", "#8a5c43", "#5d7686", "Classic", "Medium", "Soft", "Same as text"),
 };
 const LOOK_KEYS = ["bg", "panel", "line", "ink", "muted", "focus", "break", "pause"];
-const PAGES = ["Timer", "Calendar", "Settings"];
+const PAGES = ["Timer", "Tasks", "Calendar", "Settings"];
 const PRIMARY = ["START FOCUS", "PAUSE", "RESUME", "START BREAK"];
 
 const store = {
@@ -180,7 +181,7 @@ function render() {
   nav.innerHTML = PAGES.map((p) =>
     `<button class="screen-link" data-page="${p}"${p === ui.page ? ' aria-current="page"' : ""}>${p}</button>`).join("");
   main.innerHTML = "";
-  ({ Timer: timerView, Calendar: calendarView, Settings: settingsView })[ui.page]();
+  ({ Timer: timerView, Tasks: tasksView, Calendar: calendarView, Settings: settingsView })[ui.page]();
 }
 
 nav.addEventListener("click", (e) => {
@@ -208,7 +209,12 @@ function command(action, details) {
   if (!timer.command(action, details)) setNotice("That action is unavailable right now.");
   keepAwake();
   if (ui.page === "Timer") timerView();
-  if (action === "END FOCUS" && timer.earnedSeconds("short") >= 60) askAboutBreakTime();
+  if (action === "END FOCUS") {
+    const linked = data().tasks.find((t) => t.id === data().sessions.at(-1)?.task_id && !t.done);
+    const next = () => { if (timer.earnedSeconds("short") >= 60) askAboutBreakTime(); };
+    if (linked) askTaskDone(linked, next);
+    else next();
+  }
 }
 
 function askToContinue() {
@@ -233,6 +239,21 @@ function askToContinue() {
     setNotice("Work continues.");
     if (ui.page === "Timer") timerView();
     else navigate("Timer");
+  });
+  if (!dialog.open) dialog.showModal();
+}
+
+function askTaskDone(task, then) {
+  dialog.innerHTML = `<form method="dialog"><h2>Is it done?</h2><p>${taskLine(task)}</p>
+    <div class="row"><button class="btn" value="no">Not yet</button><span class="spacer"></span>
+      <button class="btn primary" value="yes">Mark as done</button></div></form>`;
+  dialog.querySelector("form").addEventListener("submit", (event) => {
+    if (event.submitter?.value === "yes") {
+      Object.assign(task, { done: true, done_at: Date.now() / 1000 });
+      timer.save();
+      setNotice(`${task.name} marked as done.`);
+    }
+    setTimeout(then, 0);
   });
   if (!dialog.open) dialog.showModal();
 }
@@ -271,7 +292,8 @@ function timerView() {
       <aside class="side">
         <h2>Set up your sprint</h2>
         <label for="task">What are you working on?</label>
-        <input class="field" id="task" value="${esc(task)}" maxlength="80">
+        <div class="suggest-box"><input class="field" id="task" value="${esc(task)}" maxlength="80" autocomplete="off">
+          <div class="suggest-list" id="suggest" hidden></div></div>
         <label id="subject-label">Subject</label>
         ${picker("subjects", "subject", subject)}
         <label id="category-label">Category</label>
@@ -282,9 +304,31 @@ function timerView() {
         <div class="hint">Ctrl+Space starts, pauses or resumes</div>
       </aside>
     </div>`;
-  main.querySelector("#task").addEventListener("input", (e) => {
-    timer.setFocusDetails({ task: e.target.value });
+  const input = main.querySelector("#task");
+  const suggest = main.querySelector("#suggest");
+  const showSuggestions = () => {
+    // The most urgent open tasks, for the chosen subject if there is one, matching what is typed.
+    const { subject: chosen } = timer.focusDraft;
+    const typed = input.value.trim().toLowerCase();
+    const open = sortTasks(data().tasks.filter((t) => !t.done && (!chosen || t.subject === chosen)
+      && (!typed || t.name.toLowerCase().includes(typed))), categoryRank).slice(0, 6);
+    suggest.innerHTML = open.map((t) => `<button type="button" class="suggest-item" data-task="${esc(t.id)}">${taskLine(t)}</button>`).join("");
+    suggest.hidden = !open.length;
+  };
+  input.addEventListener("focus", showSuggestions);
+  input.addEventListener("input", (e) => {
+    timer.setFocusDetails({ task: e.target.value, task_id: "" });
+    showSuggestions();
     paintTimer();
+  });
+  input.addEventListener("blur", () => setTimeout(() => { suggest.hidden = true; }, 150));
+  suggest.addEventListener("mousedown", (e) => e.preventDefault());
+  suggest.addEventListener("click", (e) => {
+    const id = e.target.closest("[data-task]")?.dataset.task;
+    const t = data().tasks.find((x) => x.id === id);
+    if (!t) return;
+    timer.setFocusDetails({ task: t.name, subject: t.subject, category: t.category, task_id: t.id });
+    timerView();
   });
   bindPickers(main, (field, value) => {
     timer.setFocusDetails({ [field]: value });
@@ -392,9 +436,10 @@ function paintTimer() {
   const earned = document.getElementById("earned");
   const short = timer.earnedSeconds("short");
   if (onBreak) earned.textContent = `Work so far ${clock(timer.elapsed())}`;
-  else if (settings().earned_breaks && short >= 1) {
+  else if (kind === "focus" && ["running", "paused"].includes(s.phase)) {
+    const balance = timer.balanceSeconds("short");
     const left = timer.longWorkLeft();
-    earned.textContent = `Break ${clock(short)}   ·   ${left ? `Long break in ${focusText(left)}` : `Long break ${clock(timer.earnedSeconds("long"))}`}`;
+    earned.textContent = `Break ${balance < 0 ? `-${clock(-balance)}` : clock(balance)}   ·   ${left ? `Long break in ${focusText(left)}` : `Long break ${clock(timer.earnedSeconds("long"))}`}`;
   } else earned.textContent = "";
   const actions = timer.actions();
   const details = s.details ?? {};
@@ -839,6 +884,138 @@ function editPlan(plan, when, occurrenceDay) {
   dialog.showModal();
 }
 
+// ---------- tasks ----------
+
+function categoryRank(id) {
+  // Priority on the same due date follows the order of the Categories list (drag to change it).
+  const index = data().categories.findIndex((c) => c.id === id);
+  return index < 0 ? 999 : index;
+}
+
+function dueText(iso) {
+  if (!iso) return "";
+  const d = parseDay(iso);
+  return `${d.toLocaleString("en-GB", { weekday: "short" })} ${iso.slice(8)}.${iso.slice(5, 7)}`;
+}
+
+function taskLine(t) {
+  const subject = data().subjects.find((s) => s.id === t.subject);
+  const category = data().categories.find((c) => c.id === t.category);
+  return `${subject ? tag(subject, "subjects") : ""}<b class="task-name">${esc(t.name)}</b>${category ? tag(category, "categories") : ""}`;
+}
+
+function taskRow(t) {
+  const overdue = !t.done && t.due && t.due < today();
+  return `<div class="card task-row editable ${t.done ? "done" : ""}" data-task="${esc(t.id)}" title="Double-click to edit">
+    <input type="checkbox" class="switch" data-done ${t.done ? "checked" : ""} aria-label="Done">
+    <div class="grow"><div class="task-main">${taskLine(t)}</div>${t.notes ? `<div class="muted task-notes">${esc(t.notes)}</div>` : ""}</div>
+    <span class="task-due ${overdue ? "overdue" : ""}">${dueText(t.due)}</span></div>`;
+}
+
+function tasksView() {
+  ui.taskView ??= "To do";
+  const tasks = data().tasks.filter((t) => (ui.taskView === "Done") === Boolean(t.done));
+  const body = ui.taskView === "Done"
+    ? [...tasks].sort((a, b) => (b.due || "").localeCompare(a.due || "")).map(taskRow).join("")
+    : taskGroups(tasks, today(), categoryRank).map((g) => `<h3 class="history-day">${g.label}</h3>${g.tasks.map(taskRow).join("")}`).join("");
+  main.innerHTML = `<div class="row tasks-head"><h1 style="margin:0">Tasks</h1>
+      <div class="calendar-views" role="group" aria-label="Show">${["To do", "Done"].map((v) =>
+        `<button class="view-button" data-task-view="${v}" aria-pressed="${v === ui.taskView}">${v}</button>`).join("")}</div>
+      <span class="spacer"></span>
+      <button class="btn" id="import-notion">Import from Notion</button><input type="file" id="notion-file" accept=".csv" hidden>
+      <button class="btn primary" id="add-task">+ Task</button></div>
+    <div id="task-list" style="margin-top:14px">${body || `<p class="muted">${ui.taskView === "Done" ? "Nothing done yet." : "No open tasks."}</p>`}</div>`;
+  main.querySelector(".tasks-head").addEventListener("click", (e) => {
+    const view = e.target.closest("[data-task-view]")?.dataset.taskView;
+    if (view) { ui.taskView = view; tasksView(); }
+  });
+  main.querySelector("#add-task").onclick = () => editTask();
+  const file = main.querySelector("#notion-file");
+  main.querySelector("#import-notion").onclick = () => file.click();
+  file.onchange = async () => importNotion(await file.files[0].text());
+  const list = main.querySelector("#task-list");
+  list.addEventListener("change", (e) => {
+    if (!e.target.matches("[data-done]")) return;
+    const t = data().tasks.find((x) => x.id === e.target.closest("[data-task]").dataset.task);
+    Object.assign(t, { done: e.target.checked, done_at: e.target.checked ? Date.now() / 1000 : null });
+    timer.save();
+    setNotice(e.target.checked ? `${t.name} done.` : `${t.name} moved back to To do.`);
+    tasksView();
+  });
+  list.addEventListener("dblclick", (e) => {
+    if (e.target.closest("input")) return;
+    const id = e.target.closest("[data-task]")?.dataset.task;
+    if (id) editTask(data().tasks.find((t) => t.id === id));
+  });
+}
+
+function parseDay8(text) {
+  const m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(text.trim());
+  if (!m) return null;
+  const date = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  return date.getDate() === Number(m[1]) ? isoDate(date) : null;
+}
+
+function editTask(task) {
+  const existing = Boolean(task);
+  task ??= { name: "", subject: "", category: "", due: today(), notes: "", done: false };
+  formDialog(existing ? "Edit task" : "New task", [
+    ["name", "Task", task.name],
+    ["subject", "Subject", task.subject, { picker: "subjects" }],
+    ["category", "Type", task.category, { picker: "categories" }],
+    ["due", "Due", task.due ? fullDate(task.due) : ""],
+    ["notes", "Notes", task.notes],
+  ], (v) => {
+    const problems = [];
+    if (!v.name.trim()) problems.push("Task: enter a name.");
+    const due = v.due.trim() ? parseDay8(v.due) : "";
+    if (due === null) problems.push("Due: enter a date as DD.MM.YYYY.");
+    if (problems.length) return problems;
+    Object.assign(task, { name: v.name.trim(), subject: v.subject, category: v.category, due, notes: v.notes.trim() });
+    if (!existing) data().tasks.push({ id: uid(), ...task });
+    return [];
+  }, existing ? () => { data().tasks.splice(data().tasks.indexOf(task), 1); } : null);
+}
+
+function importNotion(text) {
+  // One-time import of a Notion database export. Subjects and types are matched by name or added.
+  let rows;
+  try { rows = notionTasks(text); } catch (error) { return setNotice(`Import failed: ${error.message}`); }
+  if (!rows.length) return setNotice("Import failed: no tasks found in that file.");
+  const lookup = (kind, name, color) => {
+    if (!name) return "";
+    let item = data()[kind].find((i) => i.name.toLowerCase() === name.toLowerCase());
+    if (!item) {
+      item = { id: uid(), name, color: color ?? COLORS[data()[kind].length % COLORS.length] };
+      data()[kind].push(item);
+      created.add(name);
+    }
+    return item.id;
+  };
+  const created = new Set();
+  const subjects = new Map(rows.map((r) => [r.subject, lookup("subjects", r.subject)]));
+  rows.flatMap((r) => r.types).forEach((t) => lookup("categories", t, TYPE_COLORS[t]));
+  if (TYPE_ORDER.some((t) => created.has(t))) {
+    // New types start in the usual priority order: Summative, Formative, Homework, Project, Catch-up.
+    const rank = (c) => { const i = TYPE_ORDER.findIndex((t) => t.toLowerCase() === c.name.toLowerCase()); return i < 0 ? 99 : i; };
+    data().categories.sort((a, b) => rank(a) - rank(b));
+  }
+  let added = 0;
+  let skipped = 0;
+  for (const r of rows) {
+    const subject = subjects.get(r.subject) ?? "";
+    // With several types, the highest-priority one becomes the task's type.
+    const category = r.types.map((t) => lookup("categories", t)).sort((a, b) => categoryRank(a) - categoryRank(b))[0] ?? "";
+    if (data().tasks.some((t) => t.name === r.name && t.subject === subject && t.due === r.due)) { skipped++; continue; }
+    data().tasks.push({ id: uid(), name: r.name, subject, category, due: r.due, notes: r.notes, done: r.done,
+      done_at: r.done ? Date.now() / 1000 : null });
+    added++;
+  }
+  timer.save();
+  setNotice(`Imported ${added} tasks${skipped ? `, ${skipped} were already here` : ""}.`);
+  render();
+}
+
 // ---------- calendar ----------
 
 function calendarView() {
@@ -859,6 +1036,9 @@ function calendarView() {
         <button class="btn calendar-now" data-move="0" aria-label="${current}" title="${current}">Now</button>
       </div>
       <div class="calendar-options">
+        <div class="calendar-views" role="group" aria-label="Show">
+          ${["Both", "Work", "Deadlines"].map((v) => `<button class="view-button" data-cal-view="${v}" aria-pressed="${v === (ui.calView ?? "Both")}">${v}</button>`).join("")}
+        </div>
         <div class="calendar-views" role="group" aria-label="Calendar view">
           ${["Day", "Week", "Month"].map((view) => `<button class="view-button" data-span="${view}" aria-pressed="${view === span}">${view}</button>`).join("")}
         </div>
@@ -873,9 +1053,14 @@ function calendarView() {
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.span) { ui.span = b.dataset.span; render(); }
+    if (b.dataset.calView) { ui.calView = b.dataset.calView; render(); }
     if (b.dataset.move !== undefined) moveDate(Number(b.dataset.move));
     if ("rest" in b.dataset) toggleRest();
     if ("plan" in b.dataset) editPlan();
+  });
+  main.querySelector("#cal-body").addEventListener("dblclick", (e) => {
+    const id = e.target.closest("[data-open-task]")?.dataset.openTask;
+    if (id) { e.stopPropagation(); editTask(data().tasks.find((t) => t.id === id)); }
   });
   if (span === "Month") monthView();
   else timeline(days);
@@ -914,9 +1099,10 @@ function monthView() {
   const upcoming = occurrences(data(), today(), addDays(today(), 6))
     .filter((p) => !p.done && p.start + p.duration >= Date.now() / 1000).sort((a, b) => a.start - b.start);
   const offset = (parseDay(first).getDay() + 6) % 7;
+  const show = ui.calView ?? "Both";
   const tiles = Array.from({ length: count }, (_, n) => {
     const day = addDays(first, n);
-    const seconds = totals[day] ?? 0;
+    const seconds = show === "Deadlines" ? 0 : totals[day] ?? 0;
     const share = Math.min(1, seconds / (settings().daily * 60));
     const scheduled = day >= today() && plans.some((p) => localDay(p.start) === day && !p.done);
     const color = seconds ? `color-mix(in srgb, #9caf88 ${Math.round(20 + 22 * share)}%, var(--panel))`
@@ -925,7 +1111,7 @@ function monthView() {
     return `<div class="tile ${day === today() ? "today" : ""} ${seconds ? "worked" : ""} ${scheduled && !seconds ? "planned" : ""}" data-day="${day}"
       title="${seconds ? `${focusText(seconds)} worked` : scheduled ? "Planned" : ""}" style="background:${color};${n === 0 ? `grid-column-start:${offset + 1}` : ""}">
       <div class="n">${n + 1}${rest}</div>
-      ${seconds ? `<div class="m">${focusText(seconds)}</div>` : ""}</div>`;
+      ${seconds ? `<div class="m">${focusText(seconds)}</div>` : ""}${show === "Work" ? "" : dueChips(day, 2)}</div>`;
   }).join("");
   // Month history: focus time grouped by subject, by category and by activity.
   const bySubject = new Map();
@@ -982,6 +1168,17 @@ function startPlan(plan) {
   navigate("Timer");
 }
 
+function dueOn(day) {
+  return sortTasks(data().tasks.filter((t) => t.due === day && !t.done), categoryRank);
+}
+
+function dueChips(day, limit) {
+  // Open tasks due that day, as small labels in the subject color.
+  const due = dueOn(day);
+  const chip = (t) => `<div class="due-chip" data-open-task="${esc(t.id)}" style="--pill:${esc(rowColor(t))}" title="${esc(sessionTitle({ ...t, task: t.name }))}">${esc(t.name)}</div>`;
+  return due.slice(0, limit).map(chip).join("") + (due.length > limit ? `<div class="due-more">+${due.length - limit} more</div>` : "");
+}
+
 function timeline(days) {
   // Google Calendar style columns. Busy hours get room; empty hours fold into thin bands.
   const windows = days.map((d) => dayWindow(d));
@@ -990,7 +1187,15 @@ function timeline(days) {
   const totals = { focus: 0, pause: 0, break: 0 };
   blocks.flat().forEach((b) => { totals[b.kind] += b.end - b.start; });
   const body = document.getElementById("cal-body");
-  body.innerHTML = `<div class="legend calendar-legend">
+  const show = ui.calView ?? "Both";
+  const anyDue = days.some((d) => dueOn(d).length);
+  const dueGrid = !anyDue ? "" : `<div class="due-grid" style="grid-template-columns:repeat(${days.length}, 1fr)">${days.map((d) =>
+    `<div class="due-day">${days.length > 1 ? `<div class="muted">${dueText(d)}</div>` : ""}${dueChips(d, 99)}</div>`).join("")}</div>`;
+  if (show === "Deadlines") {
+    body.innerHTML = dueGrid;
+    return;
+  }
+  body.innerHTML = `${show === "Both" ? dueGrid : ""}<div class="legend calendar-legend">
         <span><span class="box" style="background:var(--focus);border-color:var(--focus)"></span>Work ${focusText(totals.focus)}</span>
         <span class="${totals.break ? "" : "zero-total"}"><span class="box" style="border-color:var(--break)"></span>Break ${focusText(totals.break)}</span>
       </div>
@@ -1613,4 +1818,4 @@ window.addEventListener("storage", (e) => {
 render();
 keepAwake();
 setInterval(pulse, 250);
-window.pomodoro = { timer, ui, render, navigate, openDay };
+window.pomodoro = { timer, ui, render, navigate, openDay, importNotion };
