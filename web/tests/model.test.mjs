@@ -313,6 +313,20 @@ test("SWITCH TASK keeps the clock running and records each task's work time", as
   assert.deepEqual(partsOf(row).map((p) => [p.task, Math.round(p.work / 60)]), [["Essay", 40], ["Reading notes", 20]]);
 });
 
+test("a switch can be taken back", () => {
+  const env = setup();
+  env.timer.command("START FOCUS", { task: "Essay" });
+  env.advance(600);
+  env.timer.switchTask({ task: "Oops" });
+  env.advance(60);
+  assert.ok(env.timer.undoSwitch());
+  assert.equal(env.timer.state.details.task, "Essay");
+  assert.equal(env.timer.state.parts, undefined);
+  env.timer.command("END FOCUS");
+  assert.equal(env.timer.data.sessions[0].parts, undefined);
+  assert.equal(env.timer.data.sessions[0].actual, 660);
+});
+
 test("weekday plans repeat Monday to Friday", () => {
   const data = { sessions: [], plans: [{ id: "p", when: "2026-12-21 09:00", repeat: "Weekdays", duration: 1200 }] };
   const days = occurrences(data, "2026-12-21", addDays("2026-12-21", 6)).map((p) => isoDate(new Date(p.start * 1000)));

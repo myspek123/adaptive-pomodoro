@@ -202,6 +202,19 @@ export class Timer {
     return true;
   }
 
+  undoSwitch() {
+    // Take back the last switch: its time goes back to the task before it.
+    const s = this.state;
+    if (s.kind !== "focus" || !(s.parts?.length > 1)) return false;
+    s.parts.pop();
+    const previous = focusMetadata(s.parts.at(-1));
+    s.details = { ...s.details, ...previous };
+    this.data.focus_draft = previous;
+    if (s.parts.length === 1) delete s.parts;
+    this.save();
+    return true;
+  }
+
   lastSession(now) {
     // The most recent work block, if it ended within the last 6 hours. A newer work block started
     // by mistake may be running; continuing folds it in. Not during a break.

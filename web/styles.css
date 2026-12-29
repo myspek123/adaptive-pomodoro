@@ -310,3 +310,23 @@ html.modal-open, html.modal-open body { overflow: hidden; }
   .task-row { grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: "check name due" ". subject type" ". notes notes"; row-gap: 4px; }
   .task-head { display: none; }
 }
+
+/* Timer: a smaller clock panel and a wider Work information panel. */
+.timer-layout { grid-template-columns: minmax(0, 1fr) 460px; }
+.timer-card { min-height: 440px; }
+.side-head { margin-top: 10px; }
+.side-head h2 { margin: 0; }
+.btn.small { min-height: 32px; padding: 4px 12px; font-size: 14px; }
+.side-actions { margin-top: 14px; gap: 8px; }
+.btn.action.end { margin-left: 22px; background: transparent; }
+.suggest-item { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) 6.5rem 4.5rem; gap: 10px; padding: 8px; }
+.suggest-item > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sg-name { font-weight: 600; }
+.part-list { display: flex; flex-direction: column; gap: 6px; }
+.part-row { display: grid; grid-template-columns: 70px minmax(0, 1fr) 9rem 9rem 42px; gap: 6px; align-items: center; }
+.part-row .part-at { text-align: center; }
+dialog:has(.part-list) { width: min(900px, 96vw); }
+@media (max-width: 760px) {
+  .part-row { grid-template-columns: 64px minmax(0, 1fr) 42px; }
+  .part-row .picker { grid-column: 2 / 4; }
+}

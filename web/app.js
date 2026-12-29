@@ -280,6 +280,9 @@ function askAboutBreakTime() {
 }
 
 function timerView() {
+  const state = timer.state;
+  const working = state.kind === "focus" && ["running", "paused"].includes(state.phase);
+  const recentSwitch = working && state.parts?.length > 1 && Date.now() / 1000 - state.parts.at(-1).at < 15 * 60;
   const { task, subject, category } = timer.focusDraft;
   const upcoming = occurrences(data(), today(), addDays(today(), 7))
     .filter((p) => p.start >= Date.now() / 1000 && !p.done).sort((a, b) => a.start - b.start)[0];
@@ -294,7 +297,8 @@ function timerView() {
         <div class="muted" id="session-label"></div>
       </section>
       <aside class="side">
-        <h2>Set up your sprint</h2>
+        <div class="row side-head"><h2>Work information</h2><span class="spacer"></span>
+          ${task || subject || category ? '<button type="button" class="btn small" data-side="clear" title="Empty the name, subject and category">Clear</button>' : ""}</div>
         <label for="task">What are you working on?</label>
         <div class="suggest-box"><input class="field" id="task" value="${esc(task)}" maxlength="80" autocomplete="off">
           <div class="suggest-list" id="suggest" hidden></div></div>
@@ -302,6 +306,8 @@ function timerView() {
         ${picker("subjects", "subject", subject)}
         <label id="category-label">Category</label>
         ${picker("categories", "category", category)}
+        ${working ? `<div class="row side-actions"><button type="button" class="btn" data-side="switch">Switch task</button>
+          ${recentSwitch ? '<button type="button" class="btn" data-side="undo-switch">Undo switch</button>' : ""}</div>` : ""}
         <div id="streak">${streakHtml()}</div>
         ${upcoming ? `<h2>Next planned block</h2><div>${esc(upcoming.task || "Work block")}</div>
           <div class="muted">${fullDate(localDay(upcoming.start))} ${hhmm(upcoming.start)}</div>` : ""}
@@ -323,6 +329,19 @@ function timerView() {
   main.querySelector("#actions").addEventListener("click", (e) => {
     const action = e.target.closest("[data-action]")?.dataset.action;
     if (action) command(action);
+  });
+  main.querySelector(".side").addEventListener("click", (e) => {
+    const side = e.target.closest("[data-side]")?.dataset.side;
+    if (side === "clear") {
+      timer.setFocusDetails({ task: "", subject: "", category: "", task_id: "" });
+      timerView();
+    }
+    if (side === "switch") openSwitch();
+    if (side === "undo-switch") {
+      timer.undoSwitch();
+      setNotice("Switch taken back.");
+      timerView();
+    }
   });
   ui.signature = null;
   paintTimer();
@@ -384,7 +403,13 @@ function suggestTasks(input, list, subjectOf, onPick, onType) {
     const typed = input.value.trim().toLowerCase();
     const open = sortTasks(data().tasks.filter((t) => !t.done && (!chosen || t.subject === chosen)
       && (!typed || t.name.toLowerCase().includes(typed))), categoryRank).slice(0, 6);
-    list.innerHTML = open.map((t) => `<button type="button" class="suggest-item" data-task="${esc(t.id)}">${taskLine(t)}</button>`).join("");
+    list.innerHTML = open.map((t) => {
+      const subject = data().subjects.find((x) => x.id === t.subject);
+      const category = data().categories.find((x) => x.id === t.category);
+      return `<button type="button" class="suggest-item" data-task="${esc(t.id)}">
+        <span class="sg-subject">${subject ? tag(subject, "subjects") : ""}</span><span class="sg-name">${esc(t.name)}</span>
+        <span class="sg-type">${category ? tag(category, "categories") : ""}</span><span class="sg-due muted">${dueText(t.due)}</span></button>`;
+    }).join("");
     list.hidden = !open.length;
   };
   input.addEventListener("focus", show);
@@ -491,12 +516,16 @@ function paintTimer() {
   } else earned.textContent = "";
   const actions = timer.actions();
   const details = s.details ?? {};
-  const signature = JSON.stringify([label, actions, s.id, details.task, details.subject, details.category]);
+  const signature = JSON.stringify([label, actions, s.id, details.task, details.subject, details.category, s.parts?.length]);
   if (signature === ui.signature) return;
   ui.signature = signature;
   document.getElementById("state-label").textContent = label;
-  document.getElementById("actions").innerHTML = actions.map((a) =>
-    `<button class="btn action" data-action="${a}">${{ "TAKE SHORT BREAK": "TAKE BREAK", "CONTINUE LAST": "CONTINUE LAST WORK" }[a] ?? a.replace("FOCUS", "WORK")}</button>`).join("");
+  const LABELS = { "TAKE SHORT BREAK": "TAKE BREAK", "CONTINUE LAST": "CONTINUE LAST WORK", "END BREAK": "BACK TO WORK",
+    "END FOCUS": "END WORK", "START FOCUS": "START WORK" };
+  const rank = (a) => (a.startsWith("TAKE") ? 0 : a === "END FOCUS" ? 2 : 1);
+  document.getElementById("actions").innerHTML = actions.filter((a) => a !== "SWITCH TASK")
+    .sort((a, b) => rank(a) - rank(b)).map((a) =>
+      `<button class="btn action ${a === "END FOCUS" ? "end" : ""}" data-action="${a}">${LABELS[a] ?? a.replace("FOCUS", "WORK")}</button>`).join("");
   const named = details.task || details.subject || details.category;
   document.getElementById("session-label").textContent = kind === "focus" && named ? sessionTitle(details) : "";
 }
@@ -611,7 +640,9 @@ function formDialog(title, fields, onSave, onDelete, extra) {
     <div class="row"><h2>${esc(title)}</h2><span class="spacer"></span>
       <button class="btn icon" value="cancel" title="Close" aria-label="Close">✕</button></div>
     <div class="errors" id="errors"></div>
-    <div class="grid">${fields.map(([key, label, value, options]) => options?.breaks ? `
+    <div class="grid">${fields.map(([key, label, value, options]) => options?.parts ? `
+      <label>${esc(label)}</label><div class="part-list" id="f-parts">${value.map((p, i) => partRow(p, i)).join("")}
+        <button type="button" class="btn" data-add-part>+ Add task</button></div>` : options?.breaks ? `
       <label>${esc(label)}</label><div class="break-list" id="f-breaks">${value.map(breakRow).join("")}
         <button type="button" class="btn" data-add-break>+ Add break</button></div>` : options?.picker ? `
       <label id="f-${key}-label">${esc(label)}</label>${picker(options.picker, key, value, "f-")}` : `
@@ -628,6 +659,14 @@ function formDialog(title, fields, onSave, onDelete, extra) {
     </div></form>`;
   const form = dialog.querySelector("form");
   bindPickers(form);
+  form.querySelector("#f-parts")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-remove-part]")) e.target.closest(".part-row").remove();
+    const add = e.target.closest("[data-add-part]");
+    if (add) {
+      add.insertAdjacentHTML("beforebegin", partRow({ at: null, task: "", subject: "", category: "" }, Date.now()));
+      bindPickers(add.previousElementSibling);
+    }
+  });
   form.querySelector("#f-breaks")?.addEventListener("click", (e) => {
     if (e.target.closest("[data-remove-break]")) e.target.closest(".break-row").remove();
     if (e.target.closest("[data-add-break]")) e.target.closest("[data-add-break]").insertAdjacentHTML("beforebegin", breakRow(["", ""]));
@@ -652,7 +691,10 @@ function formDialog(title, fields, onSave, onDelete, extra) {
     if (choice !== "save") return;
     event.preventDefault();
     const values = Object.fromEntries(new FormData(form));
-    form.querySelectorAll(".picker").forEach((box) => { values[box.dataset.field] = box.dataset.value; });
+    form.querySelectorAll(".picker").forEach((box) => { if (!box.closest(".part-row")) values[box.dataset.field] = box.dataset.value; });
+    values.parts = [...form.querySelectorAll(".part-row")].map((r) => ({ at: r.querySelector(".part-at").value.trim(),
+      task: r.querySelector(".part-name").value.trim(), subject: r.querySelector('[data-field="subject"]').dataset.value,
+      category: r.querySelector('[data-field="category"]').dataset.value, task_id: r.dataset.taskId ?? "" }));
     values.breaks = [...form.querySelectorAll(".break-row")].map((r) => [...r.querySelectorAll("input")].map((i) => i.value.trim()));
     const problems = onSave(values);
     if (problems?.length) {
@@ -732,12 +774,29 @@ function editLive() {
   });
 }
 
+function stampOn(start, m) {
+  // HH:MM on the work block's day; a time before the start belongs to the next day.
+  const day = new Date(start * 1000);
+  const d = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(m / 60), m % 60).getTime() / 1000;
+  return d < start - 60 ? d + 86400 : d;
+}
+
+function partRow(p, i) {
+  return `<div class="part-row" data-task-id="${esc(p.task_id ?? "")}">
+    <input class="field part-at" value="${p.at ? hhmm(p.at) : ""}" aria-label="From" ${i === 0 ? "disabled" : ""}>
+    <input class="field part-name" value="${esc(p.task ?? "")}" aria-label="Task">
+    ${picker("subjects", "subject", p.subject ?? "", `p${i}-`)}${picker("categories", "category", p.category ?? "", `p${i}-`)}
+    ${i === 0 ? "<span></span>" : '<button type="button" class="btn icon" data-remove-part title="Delete this task" aria-label="Delete this task">🗑️</button>'}</div>`;
+}
+
 function editSession(row) {
   const minutes = (s) => String(Math.round(s / 60));
+  const mixed = row.parts?.length > 1;
   formDialog("Edit session", [
-    ["task", "Task", row.task],
-    ["subject", "Subject", row.subject, { picker: "subjects" }],
-    ["category", "Category", row.category, { picker: "categories" }],
+    ...(mixed ? [["parts", "Tasks", row.parts, { parts: true }]] : [
+      ["task", "Task", row.task],
+      ["subject", "Subject", row.subject, { picker: "subjects" }],
+      ["category", "Category", row.category, { picker: "categories" }]]),
     ["start", "Started", dateTimeText(row.start)],
     ["end", "Ended", dateTimeText(row.end)],
     ["actual", "Work minutes", minutes(row.actual)],
@@ -755,6 +814,18 @@ function editSession(row) {
     if (start !== null && end !== null && (end < start || actual > end - start + 60)) {
       problems.push("The end must be after the start and leave room for the work minutes.");
     }
+    let parts = null;
+    if (mixed && start !== null && end !== null) {
+      // Each task starts at its time on the block's day; the first starts with the block.
+      parts = v.parts.map((p, i) => {
+        if (i === 0) return { ...p, at: start };
+        const m = minutesOf(p.at);
+        if (m === null) { problems.push("Tasks: enter each start time as HH:MM."); return null; }
+        const at = stampOn(start, m);
+        if (at <= start || at >= end) { problems.push(`Tasks: ${p.at} is outside the work block.`); return null; }
+        return { ...p, at };
+      }).filter(Boolean).sort((a, b) => a.at - b.at);
+    }
     if (problems.length) return problems;
     const shift = start - row.start;
     const pauses = row.pauses.map(([a, b]) => [a + shift, b === null ? b : b + shift]);
@@ -764,10 +835,21 @@ function editSession(row) {
     const measured = Math.max(0, end - start - pauses.reduce((sum, [a, b]) => sum + Math.max(0, (b ?? end) - a), 0)
       - insideSpan(breaks, start, end));
     Object.assign(row, {
-      task: v.task.trim(), subject: v.subject, category: v.category, start, end, notes: v.notes, pauses, breaks,
+      ...(mixed ? {} : { task: v.task.trim(), subject: v.subject, category: v.category }), start, end, notes: v.notes, pauses, breaks,
       actual: v.actual !== minutes(row.actual) ? actual : changedBreaks || changedSpan ? measured : row.actual,
       break_seconds: breaks.reduce((sum, [a, b]) => sum + b - a, 0),
     });
+    if (mixed) {
+      // The block keeps its tasks and is named after the one with the most work time.
+      if (parts.length > 1) {
+        row.parts = parts;
+        const longest = partsOf(row).reduce((a, b) => (b.work > a.work ? b : a));
+        Object.assign(row, { task: longest.task, subject: longest.subject, category: longest.category, task_id: longest.task_id });
+      } else {
+        delete row.parts;
+        Object.assign(row, { task: parts[0].task, subject: parts[0].subject, category: parts[0].category, task_id: parts[0].task_id });
+      }
+    }
     return [];
   }, () => { data().sessions.splice(data().sessions.indexOf(row), 1); },
   timer.lastSession()?.id === row.id ? { label: "Continue this work", run: askToContinue } : null);

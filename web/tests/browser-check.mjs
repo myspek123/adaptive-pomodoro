@@ -1,4 +1,4 @@
-// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
+﻿// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
 // Usage: node tests/browser-check.mjs <app url> <screenshot folder>
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -142,7 +142,8 @@ check(await run(`document.querySelector("#state-label").textContent`) === "Work 
 await run(`document.querySelector('[data-action="RESUME"]').click()`);
 await run(`pomodoro.timer.data.timer.accrued += 600; pomodoro.timer.save()`);
 await sleep(400);
-check(await run(`[...document.querySelectorAll("#actions button")].map((b) => b.textContent).join(",")`) === "PAUSE,END WORK,TAKE BREAK,SWITCH TASK",
+check(await run(`[...document.querySelectorAll("#actions button")].map((b) => b.textContent).join(",") === "TAKE BREAK,PAUSE,END WORK"
+  && document.querySelector('.side [data-side="switch"]') !== null`),
   "the Timer offers TAKE BREAK and no long break before an hour of work");
 check(await run(`document.querySelector("#earned").textContent.includes("Long break in")`), "the Timer says when the long break unlocks");
 await run(`document.querySelector('[data-page="Calendar"]').click(); document.querySelector('[data-span="Day"]').click()`);
@@ -448,7 +449,7 @@ await run(`document.querySelector("#task").value = "Essay plan"; document.queryS
   document.querySelector('[data-action="START FOCUS"]').click();`);
 await sleep(300);
 await run(`pomodoro.timer.data.timer.start -= 1200; pomodoro.timer.data.timer.accrued += 1200; pomodoro.timer.save();
-  document.querySelector('[data-action="SWITCH TASK"]').click();`);
+  document.querySelector('[data-side="switch"]').click();`);
 check(await run(`document.querySelector("dialog h2").textContent === "Switch task"`), "SWITCH TASK opens a small window");
 await run(`const i = document.querySelector("#sw-task"); i.value = "Reading notes"; i.dispatchEvent(new Event("input"));
   document.querySelector("#sw-subject .picker-button").click(); document.querySelector("#sw-subject [data-pick]").click();
@@ -456,6 +457,7 @@ await run(`const i = document.querySelector("#sw-task"); i.value = "Reading note
 await sleep(300);
 check(await run(`pomodoro.timer.state.phase === "running" && pomodoro.timer.state.parts.length === 2
   && document.querySelector("#task").value === "Reading notes"`), "switching keeps the clock running and starts the next part");
+check(await run(`document.querySelector('[data-side="undo-switch"]') !== null`), "Undo switch appears after a switch");
 await run(`document.querySelector('[data-action="END FOCUS"]').click()`);
 await sleep(200);
 await run(`if (document.querySelector("dialog").open) document.querySelector('dialog button[value="clear"]').click()`);
@@ -464,6 +466,15 @@ check(await run(`(() => { const r = pomodoro.timer.data.sessions.at(-1); return 
 await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="History"]').click()`);
 check(await run(`[...document.querySelectorAll("#list .card")].some((c) => c.querySelector(".title").textContent.endsWith("+ 1 more") && c.querySelectorAll(".part-line").length === 2)`),
   "History shows the block as one entry with each part and its minutes");
+await run(`[...document.querySelectorAll("#list .card")].find((c) => c.querySelector(".title").textContent.endsWith("+ 1 more"))
+  .querySelector(".muted").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+check(await run(`document.querySelectorAll("dialog .part-row").length`) === 2, "the session editor lists each task of a switched block");
+await run(`document.querySelectorAll("dialog .part-name")[1].value = "Reading notes 2"; document.querySelector('dialog button[value="save"]').click()`);
+check(await run(`pomodoro.timer.data.sessions.some((r) => r.parts?.[1]?.task === "Reading notes 2")`), "a task inside a switched block can be renamed");
+await run(`document.querySelector('[data-page="Timer"]').click(); const t = document.querySelector("#task"); t.value = "Scratch"; t.dispatchEvent(new Event("input"));
+  pomodoro.render();`);
+await run(`document.querySelector('[data-side="clear"]').click()`);
+check(await run(`document.querySelector("#task").value === "" && !document.querySelector("#main .picker-button .tag")`), "Clear empties the work information");
 await run(`if (document.querySelector("dialog").open) document.querySelector('dialog button[value="clear"]').click();
   document.querySelector('[data-page="Calendar"]').click();`);
 await sleep(200);
