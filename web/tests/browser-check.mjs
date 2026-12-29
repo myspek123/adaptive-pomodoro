@@ -1,4 +1,4 @@
-// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
+﻿// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
 // Usage: node tests/browser-check.mjs <app url> <screenshot folder>
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -397,8 +397,14 @@ check(await run(`(() => { const c = pomodoro.timer.data.categories; return c[1].
   "dragging a category to the right puts it in a subgroup under the one above, indented");
 await shot("10-subgroup");
 check(await run(`[...document.querySelectorAll("[data-list=subjects] b")].map((b) => b.textContent).join(",") === "Art,Physics"`), "the list shows the new order");
-await run(`window.confirm = () => true; document.querySelector('[data-list="subjects"] [data-delete-item]').click();`);
-await run(`window.confirm = () => true; document.querySelector('[data-list="subjects"] [data-delete-item]').click();`);
+await run(`document.querySelector('[data-list="subjects"] [data-delete-item]').click();`);
+await sleep(100);
+await run(`document.querySelector("dialog.confirm button[value=yes]").click()`);
+await sleep(100);
+await run(`document.querySelector('[data-list="subjects"] [data-delete-item]').click();`);
+await sleep(100);
+await run(`document.querySelector("dialog.confirm button[value=yes]").click()`);
+await sleep(100);
 check(await run(`pomodoro.timer.data.subjects.length === 0 && pomodoro.timer.data.sessions.every((r) => !r.subject)`),
   "deleting a subject in use clears it from its sessions");
 
@@ -488,6 +494,31 @@ await run(`document.querySelector('[data-cal-view="Work"]').click()`);
 check(await run(`!document.querySelector(".month .due-chip")`), "Work view hides deadlines");
 await run(`document.querySelector('[data-cal-view="Both"]').click()`);
 await shot("12-month-deadlines");
+
+// Calendar layout, full weeks, notices, subtasks and repeated category names.
+await run(`document.querySelector('[data-page="Calendar"]').click(); document.querySelector('[data-span="Month"]').click()`);
+check(await run(`document.querySelector(".calendar-period [data-span]") !== null && document.querySelector(".calendar-options [data-cal-view]") !== null`),
+  "Day, Week and Month sit beside the date; Both, Work and Deadlines beside Schedule");
+check(await run(`document.querySelectorAll(".month .tile").length % 7 === 0 && document.querySelector(".month .tile.outside") !== null`),
+  "Month shows full weeks, including days from the next or previous month");
+check(await run(`(() => { const n = document.getElementById("notice"); return getComputedStyle(n).left !== "0px" && n.getBoundingClientRect().width < innerWidth * 0.95; })()`),
+  "notices are a small message, not a bar across the screen");
+await run(`document.querySelector('[data-page="Tasks"]').click()`);
+await run(`[...document.querySelectorAll("#task-list .task-row")][0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+await run(`document.querySelector("[data-add-sub]").click(); document.querySelector(".sub-name").value = "Find sources";
+  document.querySelector('dialog button[value="save"]').click();`);
+check(await run(`pomodoro.timer.data.tasks.some((t) => t.subtasks?.[0]?.name === "Find sources")
+  && document.querySelector("#task-list .sub-count")?.textContent === "0/1"`), "a task can have subtasks, shown as 0/1 in the list");
+check(await run(`(() => { const d = document.querySelector(".tc-due").textContent; return /^[A-Z][a-z]+day \\d{2}\\.\\d{2}\\.\\d{4}$/.test(d); })()`),
+  "due dates read like Wednesday 30.12.2026");
+await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="Subjects & categories"]').click();
+  document.querySelector('[data-list="categories"] [data-add]').click(); document.querySelector("#f-name").value = "Reading";
+  document.querySelector('dialog button[value="save"]').click();`);
+check(await run(`pomodoro.timer.data.categories.filter((c) => c.name === "Reading").length === 2`), "two categories can share a name");
+await run(`document.querySelector('[data-list="categories"] [data-delete-item]').click()`);
+await sleep(100);
+check(await run(`document.querySelector("dialog.confirm").open`), "deleting asks in the app's own window, not the browser's");
+await run(`document.querySelector("dialog.confirm button[value=no]").click()`);
 
 // A dropdown near the bottom of a short window opens upwards and stays on screen.
 await send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 460, deviceScaleFactor: 1, mobile: false });

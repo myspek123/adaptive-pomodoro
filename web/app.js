@@ -1,5 +1,5 @@
 import {
-  addDays, clock, dailyTotals, partsOf, planDays, dayBlocks, dayWindow, focusText, fullDate, hhmm, isoDate, localDay,
+  addDays, clock, dailyTotals, daysBetween, partsOf, planDays, dayBlocks, dayWindow, focusText, fullDate, hhmm, isoDate, localDay,
   occurrences, parseDay, ranked, streaks, today, weekStart,
 } from "./analysis.js";
 import { ALERT_TONES, alertPreferences, BEEP_SPEEDS, COLORS, normalize, Timer, uid } from "./model.js";
@@ -63,7 +63,33 @@ const data = () => timer.data;
 const settings = () => timer.settings;
 
 function setNotice(text) {
-  document.getElementById("notice").textContent = text;
+  const box = document.getElementById("notice");
+  box.textContent = text;
+  box.classList.toggle("show", Boolean(text));
+  clearTimeout(setNotice.hide);
+  setNotice.hide = setTimeout(() => box.classList.remove("show"), 3500);
+}
+
+// The app's own "Are you sure?" window, instead of the browser's.
+const confirmBox = document.createElement("dialog");
+confirmBox.className = "confirm";
+document.body.append(confirmBox);
+function askConfirm(message, ok = "Delete") {
+  return new Promise((resolve) => {
+    confirmBox.innerHTML = `<form method="dialog"><p>${esc(message)}</p>
+      <div class="row"><button class="btn" value="no">Cancel</button><span class="spacer"></span>
+      <button class="btn primary" value="yes">${esc(ok)}</button></div></form>`;
+    confirmBox.querySelector("form").addEventListener("submit", (e) => resolve(e.submitter?.value === "yes"), { once: true });
+    confirmBox.addEventListener("cancel", () => resolve(false), { once: true });
+    confirmBox.showModal();
+  });
+}
+
+function measureWidth(texts, extra) {
+  // Width of the longest label, so a column fits it without wasting room.
+  const ctx = (measureWidth.ctx ??= document.createElement("canvas").getContext("2d"));
+  ctx.font = `14px ${getComputedStyle(document.documentElement).getPropertyValue("--font") || "serif"}`;
+  return Math.ceil(Math.max(0, ...texts.map((t) => ctx.measureText(t).width))) + extra;
 }
 
 function notify(message, config) {
@@ -287,7 +313,7 @@ function timerView() {
   const upcoming = occurrences(data(), today(), addDays(today(), 7))
     .filter((p) => p.start >= Date.now() / 1000 && !p.done).sort((a, b) => a.start - b.start)[0];
   main.innerHTML = `
-    <div class="timer-layout ${working || state.phase === "break" ? "working" : ""}">
+    <div class="timer-layout ${ui.wasWorking ? "working" : ""}">
       <section class="timer-card" id="timer-card">
         <div class="state-label" id="state-label"></div>
         <div class="digits" id="digits">00:00</div>
@@ -326,6 +352,10 @@ function timerView() {
     timer.setFocusDetails({ [field]: value });
     paintTimer();
   });
+  const busy = working || state.phase === "break";
+  const layout = main.querySelector(".timer-layout");
+  if (Boolean(ui.wasWorking) !== busy) requestAnimationFrame(() => requestAnimationFrame(() => layout.classList.toggle("working", busy)));
+  ui.wasWorking = busy;
   main.querySelector("#actions").addEventListener("click", (e) => {
     const action = e.target.closest("[data-action]")?.dataset.action;
     if (action) command(action);
@@ -413,12 +443,14 @@ function suggestTasks(input, list, subjectOf, onPick, onType) {
     const typed = input.value.trim().toLowerCase();
     const open = sortTasks(data().tasks.filter((t) => !t.done && (!chosen || t.subject === chosen)
       && (!typed || t.name.toLowerCase().includes(typed))), categoryRank).slice(0, 6);
+    list.style.setProperty("--c-subject", `${measureWidth(data().subjects.map((s) => itemLabel("subjects", s.id)), 26)}px`);
+    list.style.setProperty("--c-type", `${measureWidth(data().categories.map((c) => c.name), 26)}px`);
     list.innerHTML = open.map((t) => {
       const subject = data().subjects.find((x) => x.id === t.subject);
       const category = data().categories.find((x) => x.id === t.category);
       return `<button type="button" class="suggest-item" data-task="${esc(t.id)}">
         <span class="sg-subject">${subject ? tag(subject, "subjects") : ""}</span><span class="sg-name">${esc(t.name)}</span>
-        <span class="sg-type">${category ? tag(category, "categories") : ""}</span></button>`;
+        <span class="sg-type">${category ? tag(category) : ""}</span></button>`;
     }).join("");
     list.hidden = !open.length;
   };
@@ -636,6 +668,7 @@ function subjectOptions(selected) {
 const openModal = dialog.showModal.bind(dialog);
 dialog.showModal = () => {
   document.documentElement.classList.add("modal-open");
+  dialog.classList.toggle("high", Boolean(dialog.querySelector(".picker")));
   openModal();
 };
 dialog.addEventListener("close", () => document.documentElement.classList.remove("modal-open"));
@@ -650,7 +683,9 @@ function formDialog(title, fields, onSave, onDelete, extra) {
     <div class="row"><h2>${esc(title)}</h2><span class="spacer"></span>
       <button class="btn icon" value="cancel" title="Close" aria-label="Close">✕</button></div>
     <div class="errors" id="errors"></div>
-    <div class="grid">${fields.map(([key, label, value, options]) => options?.parts ? `
+    <div class="grid">${fields.map(([key, label, value, options]) => options?.subtasks ? `
+      <label>${esc(label)}</label><div class="sub-list" id="f-subtasks">${value.map(subtaskRow).join("")}
+        <button type="button" class="btn" data-add-sub>+ Add subtask</button></div>` : options?.parts ? `
       <label>${esc(label)}</label><div class="part-list" id="f-parts">${value.map((p, i) => partRow(p, i)).join("")}
         <button type="button" class="btn" data-add-part>+ Add task</button></div>` : options?.breaks ? `
       <label>${esc(label)}</label><div class="break-list" id="f-breaks">${value.map(breakRow).join("")}
@@ -669,6 +704,14 @@ function formDialog(title, fields, onSave, onDelete, extra) {
     </div></form>`;
   const form = dialog.querySelector("form");
   bindPickers(form);
+  form.querySelector("#f-subtasks")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-remove-sub]")) e.target.closest(".sub-row").remove();
+    const add = e.target.closest("[data-add-sub]");
+    if (add) {
+      add.insertAdjacentHTML("beforebegin", subtaskRow({ name: "", done: false }));
+      add.previousElementSibling.querySelector(".sub-name").focus();
+    }
+  });
   form.querySelector("#f-parts")?.addEventListener("click", (e) => {
     if (e.target.closest("[data-remove-part]")) e.target.closest(".part-row").remove();
     const add = e.target.closest("[data-add-part]");
@@ -685,12 +728,13 @@ function formDialog(title, fields, onSave, onDelete, extra) {
     const choice = event.submitter?.value;
     if (choice === "delete") {
       event.preventDefault();
-      if (confirm(`Delete this ${title.toLowerCase().replace(/^edit /, "")}? This cannot be undone.`)) {
+      askConfirm(`Delete this ${title.toLowerCase().replace(/^edit /, "")}? This cannot be undone.`).then((yes) => {
+        if (!yes) return;
         onDelete();
         timer.save();
         dialog.close();
         render();
-      }
+      });
       return;
     }
     if (choice === "extra") {
@@ -702,6 +746,8 @@ function formDialog(title, fields, onSave, onDelete, extra) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(form));
     form.querySelectorAll(".picker").forEach((box) => { if (!box.closest(".part-row")) values[box.dataset.field] = box.dataset.value; });
+    values.subtasks = [...form.querySelectorAll(".sub-row")].map((r) => ({ id: r.dataset.subId || uid(),
+      name: r.querySelector(".sub-name").value.trim(), done: r.querySelector("input[type=checkbox]").checked })).filter((s) => s.name);
     values.parts = [...form.querySelectorAll(".part-row")].map((r) => ({ at: r.querySelector(".part-at").value.trim(),
       task: r.querySelector(".part-name").value.trim(), subject: r.querySelector('[data-field="subject"]').dataset.value,
       category: r.querySelector('[data-field="category"]').dataset.value, task_id: r.dataset.taskId ?? "" }));
@@ -789,6 +835,12 @@ function stampOn(start, m) {
   const day = new Date(start * 1000);
   const d = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(m / 60), m % 60).getTime() / 1000;
   return d < start - 60 ? d + 86400 : d;
+}
+
+function subtaskRow(s) {
+  return `<div class="sub-row" data-sub-id="${esc(s.id ?? "")}"><input type="checkbox" class="switch" ${s.done ? "checked" : ""} aria-label="Done">
+    <input class="field sub-name" value="${esc(s.name ?? "")}" aria-label="Subtask">
+    <button type="button" class="btn icon" data-remove-sub title="Delete subtask" aria-label="Delete subtask">🗑️</button></div>`;
 }
 
 function partRow(p, i) {
@@ -883,9 +935,10 @@ function deletePlan(plan, day) {
   const remove = () => data().plans.splice(data().plans.indexOf(plan), 1);
   const finish = (message) => { timer.save(); dialog.close(); setNotice(message); render(); };
   if (plan.repeat === "Once" || !day) {
-    if (!confirm("Delete this work block?")) return;
-    remove();
-    return finish("Work block deleted.");
+    askConfirm("Delete this work block?").then((yes) => {
+      if (yes) { remove(); finish("Work block deleted."); }
+    });
+    return;
   }
   dialog.innerHTML = `<form method="dialog">
     <div class="row"><h2>Delete repeating work block</h2><span class="spacer"></span>
@@ -1052,9 +1105,10 @@ function taskRow(t) {
   return `<div class="card task-row editable ${t.done ? "done" : ""}" data-task="${esc(t.id)}" title="Double-click to edit">
     <input type="checkbox" class="switch tc-check" data-done ${t.done ? "checked" : ""} aria-label="Done">
     <div class="tc-subject">${subject ? tag(subject, "subjects") : ""}</div>
-    <div class="tc-name"><b class="task-name">${esc(t.name)}</b></div>
+    <div class="tc-name"><b class="task-name">${esc(t.name)}</b>${t.subtasks?.length
+      ? ` <span class="muted sub-count">${t.subtasks.filter((s) => s.done).length}/${t.subtasks.length}</span>` : ""}</div>
     <div class="tc-type">${category ? tag(category, "categories") : ""}</div>
-    <div class="tc-due task-due ${overdue ? "overdue" : ""}">${dueText(t.due)}</div>
+    <div class="tc-due task-due ${overdue ? "overdue" : ""}">${t.due ? `${parseDay(t.due).toLocaleString("en-GB", { weekday: "long" })} ${fullDate(t.due)}` : ""}</div>
     <div class="tc-notes muted">${esc(t.notes ?? "")}</div></div>`;
 }
 
@@ -1064,13 +1118,15 @@ function tasksView() {
   const body = ui.taskView === "Done"
     ? [...tasks].sort((a, b) => (b.due || "").localeCompare(a.due || "")).map(taskRow).join("")
     : taskGroups(tasks, today(), categoryRank).map((g) => `<h3 class="history-day">${g.label}</h3>${g.tasks.map(taskRow).join("")}`).join("");
-  main.innerHTML = `<div class="row tasks-head"><h1 style="margin:0">Tasks</h1>
+  const widths = `--c-subject:${measureWidth(data().subjects.map((s) => itemLabel("subjects", s.id)), 34)}px;`
+    + `--c-type:${measureWidth(data().categories.map((c) => itemLabel("categories", c.id)), 34)}px`;
+  main.innerHTML = `<div class="tasks-page" style="${widths}"><div class="row tasks-head"><h1 style="margin:0">Tasks</h1>
       <div class="calendar-views" role="group" aria-label="Show">${["To do", "Done"].map((v) =>
         `<button class="view-button" data-task-view="${v}" aria-pressed="${v === ui.taskView}">${v}</button>`).join("")}</div>
       <span class="spacer"></span>
       <button class="btn primary" id="add-task">+ Task</button></div>
     <div class="task-row task-head"><span></span><span>Subject</span><span>Name</span><span>Type</span><span>Due</span><span>Notes</span></div>
-    <div id="task-list">${body || `<p class="muted">${ui.taskView === "Done" ? "Nothing done yet." : "No open tasks."}</p>`}</div>`;
+    <div id="task-list">${body || `<p class="muted">${ui.taskView === "Done" ? "Nothing done yet." : "No open tasks."}</p>`}</div></div>`;
   main.querySelector(".tasks-head").addEventListener("click", (e) => {
     const view = e.target.closest("[data-task-view]")?.dataset.taskView;
     if (view) { ui.taskView = view; tasksView(); }
@@ -1108,13 +1164,14 @@ function editTask(task) {
     ["category", "Type", task.category, { picker: "categories" }],
     ["due", "Due", task.due ? fullDate(task.due) : ""],
     ["notes", "Notes", task.notes],
+    ["subtasks", "Subtasks", task.subtasks ?? [], { subtasks: true }],
   ], (v) => {
     const problems = [];
     if (!v.name.trim()) problems.push("Task: enter a name.");
     const due = v.due.trim() ? parseDay8(v.due) : "";
     if (due === null) problems.push("Due: enter a date as DD.MM.YYYY.");
     if (problems.length) return problems;
-    Object.assign(task, { name: v.name.trim(), subject: v.subject, category: v.category, due, notes: v.notes.trim() });
+    Object.assign(task, { name: v.name.trim(), subject: v.subject, category: v.category, due, notes: v.notes.trim(), subtasks: v.subtasks });
     if (!existing) data().tasks.push({ id: uid(), ...task });
     return [];
   }, existing ? () => { data().tasks.splice(data().tasks.indexOf(task), 1); } : null);
@@ -1177,13 +1234,13 @@ function calendarView() {
         <h1 class="period-title" title="${title}">${title}</h1>
         <button class="btn interval-arrow" data-move="1" aria-label="Next ${span.toLowerCase()}" title="Next ${span.toLowerCase()}"><span aria-hidden="true"></span></button>
         <button class="btn calendar-now" data-move="0" aria-label="${current}" title="${current}">Now</button>
+        <div class="calendar-views" role="group" aria-label="Calendar view">
+          ${["Day", "Week", "Month"].map((view) => `<button class="view-button" data-span="${view}" aria-pressed="${view === span}">${view}</button>`).join("")}
+        </div>
       </div>
       <div class="calendar-options">
         <div class="calendar-views" role="group" aria-label="Show">
           ${["Both", "Work", "Deadlines"].map((v) => `<button class="view-button" data-cal-view="${v}" aria-pressed="${v === (ui.calView ?? "Both")}">${v}</button>`).join("")}
-        </div>
-        <div class="calendar-views" role="group" aria-label="Calendar view">
-          ${["Day", "Week", "Month"].map((view) => `<button class="view-button" data-span="${view}" aria-pressed="${view === span}">${view}</button>`).join("")}
         </div>
         <div class="calendar-actions">
           ${span === "Day" ? `<button class="btn rest-button" data-rest aria-pressed="${rest}" title="${rest ? "Remove rest day" : "Mark as a rest day"}">Rest day</button>` : ""}
@@ -1241,19 +1298,22 @@ function monthView() {
   const plans = occurrences(data(), first, last).sort((a, b) => a.start - b.start);
   const upcoming = occurrences(data(), today(), addDays(today(), 6))
     .filter((p) => !p.done && p.start + p.duration >= Date.now() / 1000).sort((a, b) => a.start - b.start);
-  const offset = (parseDay(first).getDay() + 6) % 7;
+  const gridFirst = weekStart(first);
+  const gridDays = daysBetween(gridFirst, addDays(weekStart(last), 6)) + 1;
   const show = ui.calView ?? "Both";
-  const tiles = Array.from({ length: count }, (_, n) => {
-    const day = addDays(first, n);
+  const gridPlans = occurrences(data(), gridFirst, addDays(gridFirst, gridDays - 1));
+  const tiles = Array.from({ length: gridDays }, (_, n) => {
+    const day = addDays(gridFirst, n);
+    const outside = day < first || day > last;
     const seconds = show === "Deadlines" ? 0 : totals[day] ?? 0;
     const share = Math.min(1, seconds / (settings().daily * 60));
-    const scheduled = day >= today() && plans.some((p) => localDay(p.start) === day && !p.done);
+    const scheduled = day >= today() && gridPlans.some((p) => localDay(p.start) === day && !p.done);
     const color = seconds ? `color-mix(in srgb, #9caf88 ${Math.round(20 + 22 * share)}%, var(--panel))`
       : scheduled ? "color-mix(in srgb, #c98b78 22%, var(--panel))" : "var(--panel)";
     const rest = data().rests.includes(day) ? '<span class="muted" style="float:right;font-size:14px">Rest</span>' : "";
-    return `<div class="tile ${day === today() ? "today" : ""} ${seconds ? "worked" : ""} ${scheduled && !seconds ? "planned" : ""}" data-day="${day}"
-      title="${seconds ? `${focusText(seconds)} worked` : scheduled ? "Planned" : ""}" style="background:${color};${n === 0 ? `grid-column-start:${offset + 1}` : ""}">
-      <div class="n">${n + 1}${rest}</div>
+    return `<div class="tile ${day === today() ? "today" : ""} ${seconds ? "worked" : ""} ${scheduled && !seconds ? "planned" : ""} ${outside ? "outside" : ""}" data-day="${day}"
+      title="${seconds ? `${focusText(seconds)} worked` : scheduled ? "Planned" : ""}" style="background:${color}">
+      <div class="n">${Number(day.slice(8))}${rest}</div>
       ${seconds ? `<div class="m">${focusText(seconds)}</div>` : ""}${show === "Work" ? "" : dueChips(day, 2)}</div>`;
   }).join("");
   // Month history: focus time grouped by subject, by category and by activity.
@@ -1629,7 +1689,7 @@ function dataView(target) {
       if (!Array.isArray(replacement.sessions) || !Array.isArray(replacement.categories) || !Array.isArray(replacement.subjects)) {
         throw new Error("This is not an Adaptive Pomodoro backup.");
       }
-      if (!confirm(`Replace the data on this device (${data().sessions.length} sessions) with this backup (${replacement.sessions.length} sessions)?`)) return;
+      if (!(await askConfirm(`Replace the data on this device (${data().sessions.length} sessions) with this backup (${replacement.sessions.length} sessions)?`, "Replace"))) return;
       localStorage.setItem(`${KEY}-before-restore`, JSON.stringify(data()));
       timer.data = replacement;
       timer.save();
@@ -1736,19 +1796,18 @@ function editListItem(kind, item) {
   formDialog(item ? `Rename ${one}` : `Add ${one}`, [["name", "Name", item?.name ?? ""]], (values) => {
     const name = values.name.trim();
     if (!name || name.length > 80) return ["Name: enter 1 to 80 characters."];
-    if (name.toLowerCase() === empty.toLowerCase() || data()[kind].some((other) =>
-      other !== item && other.name.toLowerCase() === name.toLowerCase())) return [`Name: there is already a ${one} called ${name}.`];
+    if (name.toLowerCase() === empty.toLowerCase()) return [`Name: choose a name other than ${empty}.`];
     if (item) item.name = name;
     else data()[kind].push({ id: uid(), name, color: COLORS[data()[kind].length % COLORS.length] });
     return [];
   });
 }
 
-function deleteListItem(kind, item) {
+async function deleteListItem(kind, item) {
   const { one, field, empty } = LISTS[kind];
   const users = ["sessions", "plans"].flatMap((group) => data()[group].filter((row) => row[field] === item.id));
   const note = users.length ? ` ${users.length} sessions or planned blocks use it. They will show ${empty}.` : "";
-  if (!confirm(`Delete the ${one} ${item.name}?${note}`)) return;
+  if (!(await askConfirm(`Delete the ${one} ${item.name}?${note}`))) return;
   users.forEach((row) => { row[field] = ""; });
   data()[kind].forEach((other) => { if (other.parent === item.id) delete other.parent; });
   data()[kind].splice(data()[kind].indexOf(item), 1);

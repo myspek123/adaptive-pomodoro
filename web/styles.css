@@ -340,3 +340,26 @@ dialog:has(.part-list) { width: min(900px, 96vw); }
 /* Pop-ups sit near the top, leaving room below for dropdown lists. */
 dialog { margin: 6vh auto auto; }
 .picker-list.up { top: auto; bottom: calc(100% + 4px); }
+
+/* Tasks columns fit the longest subject and type; the spare room goes to Notes. */
+.task-row { grid-template-columns: 26px var(--c-subject, 13rem) minmax(10rem, 24rem) var(--c-type, 12rem) 13rem minmax(0, 1fr); }
+@media (max-width: 760px) { .task-row { grid-template-columns: 24px minmax(0, 1fr) auto; } }
+.sub-count { font-size: 13px; margin-left: 6px; }
+.sub-list { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.sub-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) 42px; gap: 8px; align-items: center; width: 100%; }
+/* Timer suggestions: just enough room for subject and type, the rest for the name. */
+.suggest-item { grid-template-columns: var(--c-subject, 8rem) minmax(0, 1fr) var(--c-type, 7rem); }
+/* The Work information panel changes size smoothly. */
+.timer-layout { transition: grid-template-columns .35s ease; }
+/* Notices: a small message at the bottom that fades away. */
+#notice { left: 50%; right: auto; bottom: 18px; transform: translate(-50%, 12px); min-height: 0; padding: 8px 16px; border: 0;
+  border-radius: 999px; background: var(--ink); color: var(--bg); font-size: 14px; max-width: 90vw; opacity: 0; pointer-events: none;
+  transition: opacity .2s, transform .2s; z-index: 60; box-shadow: 0 6px 18px rgba(0, 0, 0, .2); }
+#notice.show { opacity: 1; transform: translate(-50%, 0); }
+#main { padding-bottom: 24px; }
+/* Pop-ups: centred by default; ones with dropdowns sit near the top. */
+dialog { margin: auto; }
+dialog.high { margin: 6vh auto auto; }
+dialog.confirm { width: min(440px, 92vw); }
+/* Month: days from the next and previous month are faded. */
+.tile.outside { opacity: .45; }
