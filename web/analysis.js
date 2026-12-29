@@ -54,6 +54,19 @@ function focusPieces(row) {
   return pieces;
 }
 
+export function partsOf(row) {
+  // The tasks inside one work block (SWITCH TASK), each with the work time spent on it.
+  if (!(row.parts?.length > 1)) return [];
+  const pieces = focusPieces(row);
+  const measured = pieces.reduce((sum, [a, b]) => sum + b - a, 0) || 1;
+  return row.parts.map((part, i) => {
+    const from = Math.max(part.at, row.start);
+    const to = i + 1 < row.parts.length ? row.parts[i + 1].at : row.end;
+    const work = pieces.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, to) - Math.max(a, from)), 0);
+    return { ...part, from, to, work: work * (row.actual / measured) };
+  });
+}
+
 export function dailyTotals(sessions) {
   const result = {};
   for (const row of sessions) {

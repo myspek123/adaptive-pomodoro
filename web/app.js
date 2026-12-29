@@ -1,5 +1,5 @@
 import {
-  addDays, clock, dailyTotals, planDays, dayBlocks, dayWindow, focusText, fullDate, hhmm, isoDate, localDay,
+  addDays, clock, dailyTotals, partsOf, planDays, dayBlocks, dayWindow, focusText, fullDate, hhmm, isoDate, localDay,
   occurrences, parseDay, ranked, streaks, today, weekStart,
 } from "./analysis.js";
 import { ALERT_TONES, alertPreferences, BEEP_SPEEDS, COLORS, normalize, Timer, uid } from "./model.js";
@@ -97,7 +97,8 @@ function liveSessions() {
   const breaks = [...(s.breaks ?? []), ...(s.phase === "break" ? [[s.brk.start, now]] : [])];
   return [...data().sessions, { id: s.id, start: s.start, end: now, actual: timer.elapsed(), planned: 0,
     break_seconds: breaks.reduce((sum, [a, b]) => sum + b - a, 0), pauses: s.pauses.map(([a, b]) => [a, b ?? now]),
-    breaks, status: "running", task: "", subject: "", category: "", ...s.details, live: true }];
+    breaks, status: "running", task: "", subject: "", category: "", ...s.details, live: true,
+    ...(s.parts ? { parts: s.parts } : {}) }];
 }
 
 function rowColor(row) {
@@ -121,7 +122,8 @@ function itemLabel(kind, id) {
 function sessionTitle(row) {
   // Subject - Category - Task, for example "Math - Homework - Lesson 11".
   const category = row.category ? itemLabel("categories", row.category) || categoryRow(row.category).name : "";
-  return [itemLabel("subjects", row.subject), category, row.task].filter(Boolean).join(" - ") || "Untitled work";
+  const more = !row.live && row.parts?.length > 1 ? ` + ${row.parts.length - 1} more` : "";
+  return ([itemLabel("subjects", row.subject), category, row.task].filter(Boolean).join(" - ") || "Untitled work") + more;
 }
 
 function currentLook() {
@@ -203,6 +205,7 @@ document.addEventListener("keydown", (e) => {
 function command(action, details) {
   unlockAudio();
   if (action === "CONTINUE LAST") return askToContinue();
+  if (action === "SWITCH TASK") return openSwitch();
   if (action === "START FOCUS" && "Notification" in window && Notification.permission === "default") {
     Notification.requestPermission();
   }
@@ -210,7 +213,8 @@ function command(action, details) {
   keepAwake();
   if (ui.page === "Timer") timerView();
   if (action === "END FOCUS") {
-    const linked = data().tasks.find((t) => t.id === data().sessions.at(-1)?.task_id && !t.done);
+    const last = data().sessions.at(-1);
+    const linked = data().tasks.find((t) => t.id === (last?.parts?.at(-1)?.task_id ?? last?.task_id) && !t.done);
     const next = () => { if (timer.earnedSeconds("short") >= 60) askAboutBreakTime(); };
     if (linked) askTaskDone(linked, next);
     else next();
@@ -304,31 +308,13 @@ function timerView() {
         <div class="hint">Ctrl+Space starts, pauses or resumes</div>
       </aside>
     </div>`;
-  const input = main.querySelector("#task");
-  const suggest = main.querySelector("#suggest");
-  const showSuggestions = () => {
-    // The most urgent open tasks, for the chosen subject if there is one, matching what is typed.
-    const { subject: chosen } = timer.focusDraft;
-    const typed = input.value.trim().toLowerCase();
-    const open = sortTasks(data().tasks.filter((t) => !t.done && (!chosen || t.subject === chosen)
-      && (!typed || t.name.toLowerCase().includes(typed))), categoryRank).slice(0, 6);
-    suggest.innerHTML = open.map((t) => `<button type="button" class="suggest-item" data-task="${esc(t.id)}">${taskLine(t)}</button>`).join("");
-    suggest.hidden = !open.length;
-  };
-  input.addEventListener("focus", showSuggestions);
-  input.addEventListener("input", (e) => {
-    timer.setFocusDetails({ task: e.target.value, task_id: "" });
-    showSuggestions();
-    paintTimer();
-  });
-  input.addEventListener("blur", () => setTimeout(() => { suggest.hidden = true; }, 150));
-  suggest.addEventListener("mousedown", (e) => e.preventDefault());
-  suggest.addEventListener("click", (e) => {
-    const id = e.target.closest("[data-task]")?.dataset.task;
-    const t = data().tasks.find((x) => x.id === id);
-    if (!t) return;
+  suggestTasks(main.querySelector("#task"), main.querySelector("#suggest"), () => timer.focusDraft.subject, (t) => {
     timer.setFocusDetails({ task: t.name, subject: t.subject, category: t.category, task_id: t.id });
     timerView();
+  }, (typed) => {
+    // Free text is fine: it just isn't linked to a task.
+    timer.setFocusDetails({ task: typed, task_id: "" });
+    paintTimer();
   });
   bindPickers(main, (field, value) => {
     timer.setFocusDetails({ [field]: value });
@@ -390,6 +376,68 @@ function openPicker(box) {
 }
 document.addEventListener("click", (e) => { if (!e.target.closest(".picker")) openPicker(null); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") openPicker(null); });
+
+function suggestTasks(input, list, subjectOf, onPick, onType) {
+  // Under a name field: the most urgent open tasks, for the chosen subject, matching what is typed.
+  const show = () => {
+    const chosen = subjectOf();
+    const typed = input.value.trim().toLowerCase();
+    const open = sortTasks(data().tasks.filter((t) => !t.done && (!chosen || t.subject === chosen)
+      && (!typed || t.name.toLowerCase().includes(typed))), categoryRank).slice(0, 6);
+    list.innerHTML = open.map((t) => `<button type="button" class="suggest-item" data-task="${esc(t.id)}">${taskLine(t)}</button>`).join("");
+    list.hidden = !open.length;
+  };
+  input.addEventListener("focus", show);
+  input.addEventListener("input", () => { onType(input.value); show(); });
+  input.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 150));
+  list.addEventListener("mousedown", (e) => e.preventDefault());
+  list.addEventListener("click", (e) => {
+    const t = data().tasks.find((x) => x.id === e.target.closest("[data-task]")?.dataset.task);
+    if (t) { list.hidden = true; onPick(t); }
+  });
+}
+
+function openSwitch() {
+  // SWITCH TASK: name the next task; the clock and the break time carry on.
+  const s = timer.state;
+  const previous = data().tasks.find((t) => t.id === s.details?.task_id && !t.done);
+  dialog.innerHTML = `<form method="dialog">
+    <div class="row"><h2>Switch task</h2><span class="spacer"></span>
+      <button class="btn icon" value="cancel" title="Close" aria-label="Close">✕</button></div>
+    <div class="grid">
+      <label for="sw-task">Now working on</label>
+      <div class="suggest-box"><input class="field" id="sw-task" autocomplete="off"><div class="suggest-list" id="sw-suggest" hidden></div></div>
+      <label id="sw-subject-label">Subject</label>${picker("subjects", "subject", "", "sw-")}
+      <label id="sw-category-label">Category</label>${picker("categories", "category", "", "sw-")}
+      ${previous ? `<span></span><label class="row"><input type="checkbox" class="switch" id="sw-done"> Mark ${esc(previous.name)} as done</label>` : ""}
+    </div>
+    <div class="row"><span class="spacer"></span><button class="btn primary" value="switch">Switch</button></div></form>`;
+  const form = dialog.querySelector("form");
+  bindPickers(form);
+  let taskId = "";
+  const set = (box, value) => {
+    box.dataset.value = value;
+    const item = data()[box.dataset.kind].find((i) => i.id === value);
+    box.querySelector(".picker-value").innerHTML = item ? tag(item, box.dataset.kind) : "";
+  };
+  const input = form.querySelector("#sw-task");
+  suggestTasks(input, form.querySelector("#sw-suggest"), () => form.querySelector("#sw-subject").dataset.value, (t) => {
+    input.value = t.name;
+    taskId = t.id;
+    set(form.querySelector("#sw-subject"), t.subject);
+    set(form.querySelector("#sw-category"), t.category);
+  }, () => { taskId = ""; });
+  form.addEventListener("submit", (event) => {
+    if (event.submitter?.value !== "switch") return;
+    if (previous && form.querySelector("#sw-done")?.checked) Object.assign(previous, { done: true, done_at: Date.now() / 1000 });
+    timer.switchTask({ task: input.value.trim(), subject: form.querySelector("#sw-subject").dataset.value,
+      category: form.querySelector("#sw-category").dataset.value, task_id: taskId });
+    setNotice("Switched. The clock keeps running.");
+    timerView();
+  });
+  dialog.showModal();
+  input.focus();
+}
 
 function streakHtml() {
   const totals = dailyTotals(liveSessions());
@@ -528,6 +576,7 @@ function sessionCard(row) {
       <div class="title">${esc(sessionTitle(row))}</div>
       <div><span class="swatch" style="background:${esc(rowColor(row))}"></span>${fullDate(day)} · ${status}</div>
       <div class="muted">${hhmm(row.start)} to ${end} · ${focusText(row.actual)} worked · ${focusText(row.break_seconds)} break</div>
+      ${partsOf(row).map((p) => `<div class="part-line"><span class="swatch" style="background:${esc(rowColor(p))}"></span>${esc(sessionTitle({ ...p, parts: null }))} · ${focusText(p.work)}</div>`).join("")}
     </div>
     ${!row.live && timer.lastSession()?.id === row.id ? `<button class="btn icon" data-continue title="Continue this work block" aria-label="Continue this work block">▶</button>` : ""}
   </div>`;
@@ -906,10 +955,15 @@ function taskLine(t) {
 
 function taskRow(t) {
   const overdue = !t.done && t.due && t.due < today();
+  const subject = data().subjects.find((s) => s.id === t.subject);
+  const category = data().categories.find((c) => c.id === t.category);
   return `<div class="card task-row editable ${t.done ? "done" : ""}" data-task="${esc(t.id)}" title="Double-click to edit">
-    <input type="checkbox" class="switch" data-done ${t.done ? "checked" : ""} aria-label="Done">
-    <div class="grow"><div class="task-main">${taskLine(t)}</div>${t.notes ? `<div class="muted task-notes">${esc(t.notes)}</div>` : ""}</div>
-    <span class="task-due ${overdue ? "overdue" : ""}">${dueText(t.due)}</span></div>`;
+    <input type="checkbox" class="switch tc-check" data-done ${t.done ? "checked" : ""} aria-label="Done">
+    <div class="tc-subject">${subject ? tag(subject, "subjects") : ""}</div>
+    <div class="tc-name"><b class="task-name">${esc(t.name)}</b></div>
+    <div class="tc-type">${category ? tag(category, "categories") : ""}</div>
+    <div class="tc-due task-due ${overdue ? "overdue" : ""}">${dueText(t.due)}</div>
+    <div class="tc-notes muted">${esc(t.notes ?? "")}</div></div>`;
 }
 
 function tasksView() {
@@ -923,7 +977,8 @@ function tasksView() {
         `<button class="view-button" data-task-view="${v}" aria-pressed="${v === ui.taskView}">${v}</button>`).join("")}</div>
       <span class="spacer"></span>
       <button class="btn primary" id="add-task">+ Task</button></div>
-    <div id="task-list" style="margin-top:14px">${body || `<p class="muted">${ui.taskView === "Done" ? "Nothing done yet." : "No open tasks."}</p>`}</div>`;
+    <div class="task-row task-head"><span></span><span>Subject</span><span>Name</span><span>Type</span><span>Due</span><span>Notes</span></div>
+    <div id="task-list">${body || `<p class="muted">${ui.taskView === "Done" ? "Nothing done yet." : "No open tasks."}</p>`}</div>`;
   main.querySelector(".tasks-head").addEventListener("click", (e) => {
     const view = e.target.closest("[data-task-view]")?.dataset.taskView;
     if (view) { ui.taskView = view; tasksView(); }
@@ -1118,7 +1173,9 @@ function monthView() {
     const seconds = Object.entries(dailyTotals([row])).filter(([day]) => day >= first && day <= last)
       .reduce((sum, [, v]) => sum + v, 0);
     if (!seconds) continue;
-    add(bySubject, row.subject ?? "", seconds);
+    const split = partsOf(row);
+    if (split.length) split.forEach((p) => add(bySubject, p.subject ?? "", p.work * (seconds / (row.actual || 1))));
+    else add(bySubject, row.subject ?? "", seconds);
     if (row.category) add(byCategory, row.category, seconds);
     add(byActivity, sessionTitle(row), seconds);
   }
@@ -1299,9 +1356,22 @@ function drawTimeline(box, days, windows, blocks, plans) {
       const span = `${hhmm(row.start)}–${row.live ? "now" : hhmm(row.end)}`;
       const detail = `${span} · ${focusText(row.actual)}`;
       addEvent(yOf(start - begin), yOf(end - begin), 44, (left, w, displayTop, height) => {
-        parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(title)} · ${detail}"
-          style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;background:${esc(cat.color)}">
-          <div class="block-heading"><div class="t">${esc(title)}</div></div><div class="l">${detail}</div></div>`);
+        const stripes = partsOf(row);
+        if (stripes.length) {
+          for (const p of stripes) {
+            const pTop = Math.max(displayTop, yOf(Math.max(p.from, begin) - begin));
+            const pBottom = Math.min(displayTop + height, Math.max(yOf(Math.min(p.to, begin + 86400) - begin), pTop + 22));
+            if (pBottom - pTop < 4) continue;
+            const pTitle = sessionTitle({ ...p, parts: null });
+            parts.push(`<div class="block stripe" data-edit="${esc(row.id)}" title="${esc(pTitle)} · ${focusText(p.work)}"
+              style="left:${left}px;width:${w}px;top:${pTop}px;height:${pBottom - pTop}px;background:${esc(rowColor(p))}">
+              <div class="block-heading"><div class="t">${esc(pTitle)}</div></div><div class="l">${hhmm(p.from)}–${row.live && p === stripes.at(-1) ? "now" : hhmm(p.to)} · ${focusText(p.work)}</div></div>`);
+          }
+        } else {
+          parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(title)} · ${detail}"
+            style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;background:${esc(cat.color)}">
+            <div class="block-heading"><div class="t">${esc(title)}</div></div><div class="l">${detail}</div></div>`);
+        }
         for (const b of inner) {
           const when = `${hhmm(b.start)}–${hhmm(b.end)}`;
           const length = focusText(b.end - b.start);

@@ -214,7 +214,7 @@ test("short breaks never reduce the long break, which unlocks after the set work
   env.timer.settings.long_after = 60;
   env.timer.command("START FOCUS");
   env.advance(30 * 60);
-  assert.deepEqual(env.timer.actions(), ["PAUSE", "END FOCUS", "TAKE SHORT BREAK"]);
+  assert.deepEqual(env.timer.actions(), ["PAUSE", "END FOCUS", "TAKE SHORT BREAK", "SWITCH TASK"]);
   const longBefore = env.timer.earnedSeconds("long");
   env.timer.command("TAKE SHORT BREAK");
   env.advance(120);
@@ -296,6 +296,21 @@ test("a Notion export becomes tasks with subject, types, due date, notes and don
   const sorted = sortTasks([{ name: "B", due: "2027-01-04", category: "h" }, { name: "A", due: "2027-01-04", category: "s" },
     { name: "C", due: "2027-01-02", category: "h" }], (c) => rank[c]);
   assert.deepEqual(sorted.map((t) => t.name), ["C", "A", "B"]);
+});
+
+test("SWITCH TASK keeps the clock running and records each task's work time", async () => {
+  const { partsOf } = await import("../analysis.js");
+  const env = setup();
+  env.timer.command("START FOCUS", { task: "Essay", subject: "eng" });
+  env.advance(40 * 60);
+  assert.ok(env.timer.switchTask({ task: "Reading notes", subject: "hist" }));
+  env.advance(20 * 60);
+  assert.equal(env.timer.elapsed(), 3600);
+  env.timer.command("END FOCUS");
+  const [row] = env.timer.data.sessions;
+  assert.equal(env.timer.data.sessions.length, 1);
+  assert.equal(row.task, "Essay");
+  assert.deepEqual(partsOf(row).map((p) => [p.task, Math.round(p.work / 60)]), [["Essay", 40], ["Reading notes", 20]]);
 });
 
 test("weekday plans repeat Monday to Friday", () => {

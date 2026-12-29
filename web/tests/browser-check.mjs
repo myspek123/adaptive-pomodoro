@@ -142,7 +142,7 @@ check(await run(`document.querySelector("#state-label").textContent`) === "Work 
 await run(`document.querySelector('[data-action="RESUME"]').click()`);
 await run(`pomodoro.timer.data.timer.accrued += 600; pomodoro.timer.save()`);
 await sleep(400);
-check(await run(`[...document.querySelectorAll("#actions button")].map((b) => b.textContent).join(",")`) === "PAUSE,END WORK,TAKE BREAK",
+check(await run(`[...document.querySelectorAll("#actions button")].map((b) => b.textContent).join(",")`) === "PAUSE,END WORK,TAKE BREAK,SWITCH TASK",
   "the Timer offers TAKE BREAK and no long break before an hour of work");
 check(await run(`document.querySelector("#earned").textContent.includes("Long break in")`), "the Timer says when the long break unlocks");
 await run(`document.querySelector('[data-page="Calendar"]').click(); document.querySelector('[data-span="Day"]').click()`);
@@ -441,6 +441,29 @@ check(await run(`document.querySelector("dialog").open && document.querySelector
   "END WORK on a task asks whether it is done");
 await run(`document.querySelector('dialog button[value="yes"]').click()`);
 check(await run(`pomodoro.timer.data.tasks.find((t) => t.name === "Paper 2").done === true`), "Mark as done ticks the task");
+await run(`if (document.querySelector("dialog").open) document.querySelector('dialog button[value="clear"]').click()`);
+await sleep(200);
+// SWITCH TASK: free text, the clock keeps running, one work block with two parts.
+await run(`document.querySelector("#task").value = "Essay plan"; document.querySelector("#task").dispatchEvent(new Event("input"));
+  document.querySelector('[data-action="START FOCUS"]').click();`);
+await sleep(300);
+await run(`pomodoro.timer.data.timer.start -= 1200; pomodoro.timer.data.timer.accrued += 1200; pomodoro.timer.save();
+  document.querySelector('[data-action="SWITCH TASK"]').click();`);
+check(await run(`document.querySelector("dialog h2").textContent === "Switch task"`), "SWITCH TASK opens a small window");
+await run(`const i = document.querySelector("#sw-task"); i.value = "Reading notes"; i.dispatchEvent(new Event("input"));
+  document.querySelector("#sw-subject .picker-button").click(); document.querySelector("#sw-subject [data-pick]").click();
+  document.querySelector('dialog button[value="switch"]').click();`);
+await sleep(300);
+check(await run(`pomodoro.timer.state.phase === "running" && pomodoro.timer.state.parts.length === 2
+  && document.querySelector("#task").value === "Reading notes"`), "switching keeps the clock running and starts the next part");
+await run(`document.querySelector('[data-action="END FOCUS"]').click()`);
+await sleep(200);
+await run(`if (document.querySelector("dialog").open) document.querySelector('dialog button[value="clear"]').click()`);
+check(await run(`(() => { const r = pomodoro.timer.data.sessions.at(-1); return r.parts.length === 2 && r.task === "Essay plan"; })()`),
+  "the work block keeps both parts and is named after the longest");
+await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="History"]').click()`);
+check(await run(`[...document.querySelectorAll("#list .card")].some((c) => c.querySelector(".title").textContent.endsWith("+ 1 more") && c.querySelectorAll(".part-line").length === 2)`),
+  "History shows the block as one entry with each part and its minutes");
 await run(`if (document.querySelector("dialog").open) document.querySelector('dialog button[value="clear"]').click();
   document.querySelector('[data-page="Calendar"]').click();`);
 await sleep(200);

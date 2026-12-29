@@ -1,5 +1,6 @@
 // Deadline-based timer. A port of the desktop model.py; the saved data format is the same,
 // so a desktop backup restores here and a web backup restores on the desktop.
+import { partsOf } from "./analysis.js";
 
 export function uid() {
   return crypto.randomUUID().replaceAll("-", "");
@@ -98,6 +99,7 @@ export class Timer {
     const active = this.state;
     if (active.kind === "focus" && ["countdown", "running", "paused", "break"].includes(active.phase)) {
       active.details = { ...active.details, ...draft };
+      if (active.parts) Object.assign(active.parts.at(-1), draft);
     }
     this.save();
   }
@@ -184,6 +186,22 @@ export class Timer {
     Object.assign(s, { phase: "running", resumed: at });
   }
 
+  switchTask(details) {
+    // Move on to another task without stopping the clock; the work block keeps each part.
+    const s = this.state;
+    const now = this.clock();
+    if (s.kind !== "focus" || !["running", "paused"].includes(s.phase)) return false;
+    const next = focusMetadata(details);
+    s.parts ??= [{ at: s.start, ...focusMetadata(s.details) }];
+    // Switching again within a minute replaces the part just started.
+    if (s.parts.length && now - s.parts.at(-1).at < 60) s.parts.pop();
+    s.parts.push({ at: s.parts.length ? now : s.start, ...next });
+    s.details = { ...s.details, ...next };
+    this.data.focus_draft = next;
+    this.save();
+    return true;
+  }
+
   lastSession(now) {
     // The most recent work block, if it ended within the last 6 hours. A newer work block started
     // by mistake may be running; continuing folds it in. Not during a break.
@@ -209,10 +227,12 @@ export class Timer {
     const gap = Math.max(0, now - row.end);
     const pauses = row.pauses.map(([a, b]) => [a, b ?? row.end]);
     if (!countGap && gap >= 1) pauses.push([row.end, now]);
-    const details = { task: row.task, subject: row.subject ?? "", category: row.category, plan: row.plan };
+    const current = row.parts?.at(-1) ?? row;
+    const details = { task: current.task, subject: current.subject ?? "", category: current.category, task_id: current.task_id ?? "", plan: row.plan };
     this.data.timer = { phase: "running", kind: "focus", id: row.id, start: row.start, planned: row.planned,
       config: { ...this.settings }, details, parent: null, accrued: row.actual + (countGap ? gap : 0), resumed: now,
-      deadline: now + row.planned, pauses, breaks: row.breaks ?? [], banked: row.actual, extensions: row.extensions ?? 0, warned: false };
+      deadline: now + row.planned, pauses, breaks: row.breaks ?? [], banked: row.actual, extensions: row.extensions ?? 0, warned: false,
+      ...(row.parts ? { parts: row.parts.map(({ at, task, subject, category, task_id }) => ({ at, task, subject, category, task_id })) } : {}) };
     this.data.focus_draft = focusMetadata(details);
     delete this.data.credit_until;
     this.save();
@@ -268,6 +288,12 @@ export class Timer {
         break_seconds: breaks.reduce((sum, [a, b]) => sum + b - a, 0), break_status: breaks.length ? "completed" : "pending",
         pauses: s.pauses, breaks, status, task: "", subject: "", category: "", notes: "",
         quality: null, plan: "", extensions: s.extensions ?? 0, ...s.details };
+      if (s.parts?.length > 1) {
+        // The block is named after the task with the most work time.
+        row.parts = s.parts;
+        const longest = partsOf(row).reduce((a, b) => (b.work > a.work ? b : a));
+        Object.assign(row, { task: longest.task, subject: longest.subject, category: longest.category, task_id: longest.task_id });
+      }
       this.data.sessions.push(row);
       this.data.focus_draft = focusMetadata({});
       if (s.config.earned_breaks) {
@@ -418,7 +444,7 @@ export class Timer {
     if (kind === "focus" && phase === "break") return ["END BREAK", "END FOCUS"];
     if (kind === "focus") {
       const first = [phase === "paused" ? "RESUME" : "PAUSE", "END FOCUS"];
-      if (cfg.earned_breaks) return [...first, ...breaks];
+      if (cfg.earned_breaks) return [...first, ...breaks, "SWITCH TASK"];
       return [...first, ...(cfg.extend_focus ? ["+5 MIN FOCUS"] : [])];
     }
     if ("ratio" in s) return ["END BREAK"];
