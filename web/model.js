@@ -312,6 +312,12 @@ export class Timer {
       if (s.config.earned_breaks) {
         this.bank(now);
         this.data.credit_until = now + 3600;
+        if (this.data.credit < 0 || this.data.long_credit < 0) {
+          // Ending work while owing break time wipes the slate: no debt and no leftover break time.
+          this.data.credit = 0;
+          this.data.long_credit = 0;
+          delete this.data.credit_until;
+        }
         this.data.timer = { phase: "idle" };
         return;
       }

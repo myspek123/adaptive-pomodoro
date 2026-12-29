@@ -327,6 +327,18 @@ test("a switch can be taken back", () => {
   assert.equal(env.timer.data.sessions[0].actual, 660);
 });
 
+test("END WORK while owing break time resets every break balance to zero", () => {
+  const env = setup();
+  env.timer.command("START FOCUS");
+  env.advance(90 * 60);
+  env.timer.command("TAKE SHORT BREAK");
+  env.advance(30 * 60);
+  env.timer.command("END FOCUS");
+  assert.deepEqual([env.timer.data.credit, env.timer.data.long_credit], [0, 0]);
+  env.timer.command("START FOCUS");
+  assert.deepEqual([env.timer.balanceSeconds("short"), env.timer.balanceSeconds("long")], [0, 0]);
+});
+
 test("weekday plans repeat Monday to Friday", () => {
   const data = { sessions: [], plans: [{ id: "p", when: "2026-12-21 09:00", repeat: "Weekdays", duration: 1200 }] };
   const days = occurrences(data, "2026-12-21", addDays("2026-12-21", 6)).map((p) => isoDate(new Date(p.start * 1000)));
