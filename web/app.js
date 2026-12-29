@@ -1,4 +1,4 @@
-﻿import {
+import {
   addDays, clock, dailyTotals, planDays, dayBlocks, dayWindow, focusText, fullDate, hhmm, isoDate, localDay,
   occurrences, parseDay, ranked, streaks, today, weekStart,
 } from "./analysis.js";
@@ -373,11 +373,13 @@ function paintTimer() {
   const onBreak = s.phase === "break";
   const name = { focus: "Work", short: "Short break", long: "Long break" }[kind];
   const label = { idle: "Ready to work", ready: `${name} ready`, countdown: `${name} starts in`,
-    running: name, paused: "Work paused", break: onBreak && (s.brk.kind === "short" ? "Short break" : "Long break") }[s.phase];
+    running: name, paused: "Work paused",
+    break: onBreak && (s.brk.deadline <= Date.now() / 1000 ? "Break time is up" : s.brk.kind === "short" ? "Short break" : "Long break") }[s.phase];
   const stopwatch = kind === "focus" && !onBreak && (s.config ?? settings()).earned_breaks;
   const seconds = stopwatch && s.phase !== "countdown" ? timer.elapsed() : Math.ceil(timer.remaining());
+  const overtime = onBreak && seconds < 0;
   const digits = document.getElementById("digits");
-  digits.textContent = clock(seconds);
+  digits.textContent = overtime ? `-${clock(-seconds)}` : clock(seconds);
   digits.classList.toggle("with-hours", seconds >= 3600);
   const color = s.phase === "paused" ? "var(--pause)" : kind === "focus" && !onBreak ? "var(--focus)" : "var(--break)";
   card.style.setProperty("--state", color);
@@ -1002,6 +1004,7 @@ function timeline(days) {
 }
 
 function drawTimeline(box, days, windows, blocks, plans) {
+  const span = Math.round((windows[0][1] - windows[0][0]) / 3600);
   const width = box.clientWidth;
   const compact = width < 720;
   const height = window.innerHeight - box.getBoundingClientRect().top - window.scrollY - 64;
@@ -1012,12 +1015,12 @@ function drawTimeline(box, days, windows, blocks, plans) {
     const begin = windows[i][0];
     const spans = [...blocks[i].map((b) => [b.start, b.end]), ...plans[i].map((p) => [p.start, p.start + p.duration])];
     for (const [start, end] of spans) {
-      for (let h = Math.floor((start - begin) / 3600); h <= Math.floor((end - begin - 1) / 3600); h++) if (h >= 0 && h < 24) busy.add(h);
+      for (let h = Math.floor((start - begin) / 3600); h <= Math.floor((end - begin - 1) / 3600); h++) if (h >= 0 && h < span) busy.add(h);
     }
   });
-  if (!busy.size) for (let h = 0; h < 24; h++) busy.add(h);
+  if (!busy.size) for (let h = 7; h < 24; h++) busy.add(h);
   const rows = [];
-  for (let h = 0; h < 24; h++) {
+  for (let h = 0; h < span; h++) {
     if (busy.has(h)) rows.push({ first: h, last: h + 1, active: true });
     else if (rows.length && !rows.at(-1).active) rows.at(-1).last = h + 1;
     else rows.push({ first: h, last: h + 1, active: false });

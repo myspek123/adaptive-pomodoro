@@ -280,7 +280,8 @@ await shot("5-week");
 check(await run(`(() => { document.querySelector(".timeline .block").click(); return !document.querySelector("dialog").open; })()`),
   "a single click on a calendar block does not open the editor");
 check(await run(`!document.body.textContent.includes("✏️")`), "no pencil buttons anywhere");
-await run(`document.querySelector(".timeline .block").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+await run(`document.querySelector('.timeline .block[data-edit="' + pomodoro.timer.data.sessions.find((r) => r.task === "Math homework").id + '"]')
+  .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
 check(await run(`document.querySelector("dialog").open && document.querySelector("#f-subject .picker-button") !== null
   && !document.querySelector("dialog").textContent.includes("Focus quality") && !document.querySelector("#f-status")`),
   "the session editor uses the colored dropdowns and has no status or rating");

@@ -103,7 +103,7 @@ export class Timer {
 
   remaining() {
     const s = this.state;
-    if (s.phase === "break") return Math.max(0, s.brk.deadline - this.clock());
+    if (s.phase === "break") return s.brk.deadline - this.clock();
     if (s.phase === "paused") return s.left;
     if ("deadline" in s) return Math.max(0, s.deadline - this.clock());
     if (s.phase === "ready") return this.settings[s.kind];
@@ -167,7 +167,8 @@ export class Timer {
       used = 0;
     }
     const pool = s.brk.kind === "short" ? "credit" : "long_credit";
-    this.data[pool] = Math.max(0, this.data[pool] - used * s.brk.ratio);
+    // Overtime can take the pool below zero; more work earns it back.
+    this.data[pool] -= used * s.brk.ratio;
     if (used) (s.breaks ??= []).push([s.brk.start, at]);
     delete s.brk;
     Object.assign(s, { phase: "running", resumed: at });
@@ -294,19 +295,11 @@ export class Timer {
     const s = this.state;
     if (s.phase === "break") {
       if (now >= s.brk.deadline) {
-        const label = s.brk.kind === "short" ? "Short break" : "Long break";
-        const deadline = s.brk.deadline;
-        this.endBreak(deadline);
-        if (now - deadline > 300) {
-          // Away for a while: don't count that time as focus.
-          Object.assign(s, { phase: "paused" });
-          s.pauses.push([s.resumed, null]);
+        if (!s.brk.over) {
+          s.brk.over = true;
           this.save();
-          this.notify(`${label} over. Work is paused.`, s.config);
-          return;
+          this.notify(`${s.brk.kind === "short" ? "Short break" : "Long break"} time is up.`, s.config);
         }
-        this.save();
-        this.notify(`${label} over. Work continues.`, s.config);
       } else if (!s.brk.warned && s.brk.deadline - now <= s.config.warning) {
         s.brk.warned = true;
         this.save();

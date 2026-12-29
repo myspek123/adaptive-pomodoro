@@ -49,10 +49,13 @@ test("a break that runs out returns to the same focus; only END FOCUS ends it", 
   assert.equal(env.timer.state.phase, "break");
   assert.equal(env.timer.remaining(), 300);
   const breakStart = env.now;
-  env.advance(301);
+  env.advance(300);
+  assert.equal(env.timer.state.phase, "break");
+  assert.equal(env.alerts.at(-1)[0], "Short break time is up.");
+  env.timer.command("END BREAK");
   assert.deepEqual([env.timer.state.phase, env.timer.state.kind], ["running", "focus"]);
   assert.equal(env.timer.data.sessions.length, 0);
-  assert.equal(env.alerts.at(-1)[0], "Short break over. Work continues.");
+  env.advance(1);
   env.timer.setFocusDetails({ subject: "math" });
   env.advance(600);
   assert.equal(env.timer.elapsed(), 25 * 60 + 601);
@@ -83,15 +86,21 @@ test("leftover break time is kept for an hour, or cleared on request", () => {
   assert.equal(env.timer.earnedSeconds("short"), 0);
 });
 
-test("coming back long after a break ended pauses focus instead of counting the time away", () => {
+test("a break keeps running past its end as overtime that must be worked back", () => {
   const env = setup();
   env.timer.command("START FOCUS");
   env.advance(25 * 60);
   env.timer.command("TAKE SHORT BREAK");
-  env.now += 3600;
-  env.timer.tick();
-  assert.equal(env.timer.state.phase, "paused");
+  env.advance(400);
+  assert.equal(env.timer.state.phase, "break");
+  assert.equal(env.timer.remaining(), -100);
   assert.equal(env.timer.elapsed(), 25 * 60);
+  env.timer.command("END BREAK");
+  assert.equal(env.timer.earnedSeconds("short"), 0);
+  env.advance(500);
+  assert.equal(env.timer.earnedSeconds("short"), 0);
+  env.advance(500);
+  assert.equal(env.timer.earnedSeconds("short"), 100);
 });
 
 test("editing a running focus title persists it without losing its scheduled block", () => {
@@ -146,17 +155,21 @@ test("desktop data loads and old ratios become minute pairs", () => {
   assert.ok(!("short_ratio" in s));
 });
 
-test("day runs 07:00 to 07:00 with focus, pause and break blocks", () => {
+test("a day shows midnight to 07:00 next morning, so late-night work appears on both dates", () => {
   const day = "2026-12-21";
   const [begin, finish] = dayWindow(day);
-  assert.equal(new Date(begin * 1000).getHours(), 7);
-  assert.equal(finish - begin, 86400);
+  assert.equal(new Date(begin * 1000).getHours(), 0);
+  assert.equal(finish - begin, 31 * 3600);
   const start = begin - 600;
   const row = { start, end: start + 3000, pauses: [[start + 1200, start + 1500]], breaks: [[start + 3000, start + 3300]] };
   const late = { start: finish - 300, end: finish + 300, pauses: [] };
   const blocks = dayBlocks([row, late], day).map((b) => [b.kind, b.start - begin, b.end - begin]);
   assert.deepEqual(blocks, [["focus", 0, 600], ["pause", 600, 900], ["focus", 900, 2400],
-    ["break", 2400, 2700], ["focus", 86100, 86400]]);
+    ["break", 2400, 2700], ["focus", 111300, 111600]]);
+  // Work from 00:11 to 02:11 on the 22nd shows on the 21st (late evening) and on the 22nd.
+  const night = { start: begin + 86400 + 660, end: begin + 86400 + 660 + 7200, pauses: [] };
+  assert.equal(dayBlocks([night], "2026-12-21").length, 1);
+  assert.equal(dayBlocks([night], "2026-12-22").length, 1);
 });
 
 test("streak counts goal days, skips rest days and waits for today", () => {
