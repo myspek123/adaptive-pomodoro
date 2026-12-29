@@ -330,3 +330,13 @@ dialog:has(.part-list) { width: min(900px, 96vw); }
   .part-row { grid-template-columns: 64px minmax(0, 1fr) 42px; }
   .part-row .picker { grid-column: 2 / 4; }
 }
+
+/* Tasks: wider Type and Due, narrower Notes. */
+.task-row { grid-template-columns: 26px 13rem minmax(0, 2fr) 12rem 10rem minmax(0, 0.8fr); }
+@media (max-width: 760px) { .task-row { grid-template-columns: 24px minmax(0, 1fr) auto; } }
+.suggest-item { grid-template-columns: 8rem minmax(0, 1fr) 8rem; }
+/* The Work information panel narrows while working. */
+.timer-layout.working { grid-template-columns: minmax(0, 1fr) 340px; }
+/* Pop-ups sit near the top, leaving room below for dropdown lists. */
+dialog { margin: 6vh auto auto; }
+.picker-list.up { top: auto; bottom: calc(100% + 4px); }

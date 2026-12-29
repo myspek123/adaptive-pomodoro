@@ -1,4 +1,4 @@
-﻿// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
+// Click-through check in real Chrome, driven over the DevTools protocol (no extra packages).
 // Usage: node tests/browser-check.mjs <app url> <screenshot folder>
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -130,6 +130,8 @@ check(await run(`document.querySelector("#category .picker-list").hidden
 await run(`document.querySelector('[data-action="START FOCUS"]').click()`);
 await sleep(2500);
 check(await run(`document.querySelector("#state-label").textContent`) === "Work", "START WORK runs the stopwatch");
+check(await run(`document.querySelector(".timer-layout").classList.contains("working")
+  && document.querySelector(".side").getBoundingClientRect().width < 360`), "the Work information panel narrows while working");
 check(await run(`document.querySelector("#digits").textContent`) !== "00:00", "the stopwatch counts up");
 await run(`document.querySelector("#task").value = "Chemistry"; document.querySelector("#task").dispatchEvent(new Event("input"))`);
 check(await run(`document.querySelector("#session-label").textContent`) === "Science - Exam prep - Chemistry",
@@ -429,6 +431,7 @@ await run(`document.querySelector('[data-task-view="To do"]').click();
 check(await run(`pomodoro.timer.data.tasks.find((t) => t.name === "Worksheet").done === true`), "ticking a task marks it done");
 await run(`document.querySelector('[data-page="Timer"]').click()`);
 await run(`document.querySelector("#task").dispatchEvent(new Event("focus"))`);
+check(await run(`!document.querySelector("#suggest .sg-due")`), "Timer suggestions leave out due dates");
 check(await run(`!document.querySelector("#suggest").hidden && document.querySelector("#suggest").textContent.includes("Paper 2")`),
   "What are you working on? suggests the most urgent open tasks");
 await run(`[...document.querySelectorAll("#suggest [data-task]")].find((b) => b.textContent.includes("Paper 2")).click()`);
@@ -485,6 +488,15 @@ await run(`document.querySelector('[data-cal-view="Work"]').click()`);
 check(await run(`!document.querySelector(".month .due-chip")`), "Work view hides deadlines");
 await run(`document.querySelector('[data-cal-view="Both"]').click()`);
 await shot("12-month-deadlines");
+
+// A dropdown near the bottom of a short window opens upwards and stays on screen.
+await send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 460, deviceScaleFactor: 1, mobile: false });
+await run(`document.querySelector('[data-page="Timer"]').click()`);
+await sleep(200);
+await run(`document.querySelector("#category .picker-button").scrollIntoView({ block: "end" }); document.querySelector("#category .picker-button").click()`);
+check(await run(`(() => { const r = document.querySelector("#category .picker-list").getBoundingClientRect(); return r.bottom <= innerHeight && r.top >= 0; })()`),
+  "a dropdown near the bottom stays fully on screen");
+await run(`document.body.click()`);
 
 // Phone width.
 await send("Emulation.setDeviceMetricsOverride", { width: 412, height: 915, deviceScaleFactor: 1, mobile: true });

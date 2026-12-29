@@ -287,7 +287,7 @@ function timerView() {
   const upcoming = occurrences(data(), today(), addDays(today(), 7))
     .filter((p) => p.start >= Date.now() / 1000 && !p.done).sort((a, b) => a.start - b.start)[0];
   main.innerHTML = `
-    <div class="timer-layout">
+    <div class="timer-layout ${working || state.phase === "break" ? "working" : ""}">
       <section class="timer-card" id="timer-card">
         <div class="state-label" id="state-label"></div>
         <div class="digits" id="digits">00:00</div>
@@ -389,8 +389,18 @@ function bindPickers(container, onPick = () => {}) {
 function openPicker(box) {
   for (const other of document.querySelectorAll(".picker")) {
     const open = other === box;
-    other.querySelector(".picker-list").hidden = !open;
+    const list = other.querySelector(".picker-list");
+    list.hidden = !open;
     other.querySelector(".picker-button").setAttribute("aria-expanded", String(open));
+    if (open) {
+      // Near the bottom of the screen the list opens upwards, so it never runs off the screen.
+      list.classList.remove("up");
+      const below = window.innerHeight - other.getBoundingClientRect().bottom;
+      const above = other.getBoundingClientRect().top;
+      if (list.offsetHeight + 16 > below && above > below && list.offsetHeight + 16 <= above) list.classList.add("up");
+      // If it fits neither way, scroll the page just enough to show the whole list.
+      else if (list.offsetHeight + 16 > below) list.scrollIntoView({ block: "nearest" });
+    }
   }
 }
 document.addEventListener("click", (e) => { if (!e.target.closest(".picker")) openPicker(null); });
@@ -408,7 +418,7 @@ function suggestTasks(input, list, subjectOf, onPick, onType) {
       const category = data().categories.find((x) => x.id === t.category);
       return `<button type="button" class="suggest-item" data-task="${esc(t.id)}">
         <span class="sg-subject">${subject ? tag(subject, "subjects") : ""}</span><span class="sg-name">${esc(t.name)}</span>
-        <span class="sg-type">${category ? tag(category, "categories") : ""}</span><span class="sg-due muted">${dueText(t.due)}</span></button>`;
+        <span class="sg-type">${category ? tag(category, "categories") : ""}</span></button>`;
     }).join("");
     list.hidden = !open.length;
   };
