@@ -17,3 +17,5 @@ The web app's main screens are Timer, Calendar, History, and Settings. Settings 
 Task due dates read Today, Tomorrow, a weekday, Next or Last plus a weekday, and farther dates as "January 12, 2027" (Yaron's explicit exception to DD.MM.YYYY). Subtasks sit indented under their task. A ticked task stays in To do until its due date has passed.
 
 History lives only in Settings, grouped by month (latest open, older folded) and day, each with its work time. Day and Week show no history list. In Month, double-clicking a subject in Activities opens its work blocks for that month right under it.
+
+All visible dates are DD/MM/YYYY (Yaron, 30.12.2026), except the relative wording in the Tasks list. Date fields open the small native calendar on click; picking a day fills the field. Add subtask opens name, subject, type and due date, filled in from the task.

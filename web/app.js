@@ -258,7 +258,8 @@ function command(action, details) {
   if (action === "END FOCUS") {
     const last = data().sessions.at(-1);
     const linked = data().tasks.find((t) => t.id === (last?.parts?.at(-1)?.task_id ?? last?.task_id) && !t.done);
-    const next = () => { if (timer.earnedSeconds("short") >= 60) askAboutBreakTime(); };
+    // Any short or long break time left, even when a long break emptied the short one, asks whether to keep it.
+    const next = () => { if (timer.earnedSeconds("short") >= 60 || timer.earnedSeconds("long") >= 60) askAboutBreakTime(); };
     if (linked) askTaskDone(linked, next);
     else next();
   }
@@ -306,11 +307,11 @@ function askTaskDone(task, then) {
 }
 
 function askAboutBreakTime() {
-  const short = focusText(timer.earnedSeconds("short"));
-  const long = focusText(timer.earnedSeconds("long"));
+  const left = [["short", "short break"], ["long", "long break"]].filter(([kind]) => timer.earnedSeconds(kind) >= 60)
+    .map(([kind, name]) => `${focusText(timer.earnedSeconds(kind))} of ${name}`);
   dialog.innerHTML = `<form method="dialog">
     <h2>Break time left</h2>
-    <p>You still have ${short} of short break or ${long} of long break.</p>
+    <p>You still have ${left.join(" or ")}.</p>
     <p>Starting a new work block? Keep it for that, or stop and clear it.</p>
     <div class="row"><button class="btn" value="clear">Stop and clear it</button><span class="spacer"></span>
       <button class="btn primary" value="keep">Keep it for my next work block</button></div></form>`;
@@ -739,7 +740,8 @@ function formDialog(title, fields, onSave, onDelete, extra) {
       <label>${esc(label)}</label><div class="part-list" id="f-parts">${value.map((p, i) => partRow(p, i)).join("")}
         <button type="button" class="btn" data-add-part>+ Add task</button></div>` : options?.breaks ? `
       <label>${esc(label)}</label><div class="break-list" id="f-breaks">${value.map(breakRow).join("")}
-        <button type="button" class="btn" data-add-break>+ Add break</button></div>` : options?.picker ? `
+        <button type="button" class="btn" data-add-break>+ Add break</button></div>` : options?.date ? `
+      <label for="f-${key}">${esc(label)}</label>${dateField(`f-${key}`, key, value)}` : options?.picker ? `
       <label id="f-${key}-label">${esc(label)}</label>${picker(options.picker, key, value, "f-")}` : `
       <label for="f-${key}">${esc(label)}</label>
       ${options ? `<select class="field" id="f-${key}" name="${key}">${options}</select>`
@@ -758,7 +760,10 @@ function formDialog(title, fields, onSave, onDelete, extra) {
     if (e.target.closest("[data-remove-sub]")) e.target.closest(".sub-row").remove();
     const add = e.target.closest("[data-add-sub]");
     if (add) {
-      add.insertAdjacentHTML("beforebegin", subtaskRow({ name: "", done: false }));
+      // A new subtask starts with the task's subject, type and due date as they are in the form now.
+      add.insertAdjacentHTML("beforebegin", subtaskRow({ name: "", done: false, subject: form.querySelector("#f-subject")?.dataset.value ?? "",
+        category: form.querySelector("#f-category")?.dataset.value ?? "", due: parseDay8(form.querySelector("#f-due")?.value ?? "") || "" }));
+      bindPickers(add.previousElementSibling);
       add.previousElementSibling.querySelector(".sub-name").focus();
     }
   });
@@ -795,9 +800,11 @@ function formDialog(title, fields, onSave, onDelete, extra) {
     if (choice !== "save") return;
     event.preventDefault();
     const values = Object.fromEntries(new FormData(form));
-    form.querySelectorAll(".picker").forEach((box) => { if (!box.closest(".part-row")) values[box.dataset.field] = box.dataset.value; });
+    form.querySelectorAll(".picker").forEach((box) => { if (!box.closest(".part-row, .sub-row")) values[box.dataset.field] = box.dataset.value; });
     values.subtasks = [...form.querySelectorAll(".sub-row")].map((r) => ({ id: r.dataset.subId || uid(),
-      name: r.querySelector(".sub-name").value.trim(), done: r.querySelector("input[type=checkbox]").checked })).filter((s) => s.name);
+      name: r.querySelector(".sub-name").value.trim(), done: r.querySelector("input[type=checkbox]").checked,
+      subject: r.querySelector('[data-field="subject"]').dataset.value, category: r.querySelector('[data-field="category"]').dataset.value,
+      dueText: r.querySelector(".date-field .field").value.trim() })).filter((s) => s.name);
     values.parts = [...form.querySelectorAll(".part-row")].map((r) => ({ at: r.querySelector(".part-at").value.trim(),
       task: r.querySelector(".part-name").value.trim(), subject: r.querySelector('[data-field="subject"]').dataset.value,
       category: r.querySelector('[data-field="category"]').dataset.value, task_id: r.dataset.taskId ?? "" }));
@@ -819,7 +826,7 @@ function dateTimeText(timestamp) {
 }
 
 function parseDateTime(text) {
-  const match = /^(\d{2})\.(\d{2})\.(\d{4})\s+(\d{1,2}):(\d{2})$/.exec(text.trim());
+  const match = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\s+(\d{1,2}):(\d{2})$/.exec(text.trim());
   if (!match) return null;
   const [, d, m, y, hh, mm] = match.map(Number);
   const date = new Date(y, m - 1, d, hh, mm);
@@ -897,10 +904,33 @@ function stampOn(start, m) {
 }
 
 function subtaskRow(s) {
+  // Name, subject, type and due date, like a task of its own.
+  const key = uid().slice(0, 8);
   return `<div class="sub-row" data-sub-id="${esc(s.id ?? "")}"><input type="checkbox" class="switch" ${s.done ? "checked" : ""} aria-label="Done">
-    <input class="field sub-name" value="${esc(s.name ?? "")}" aria-label="Subtask">
+    <input class="field sub-name" value="${esc(s.name ?? "")}" aria-label="Subtask name">
+    ${picker("subjects", "subject", s.subject ?? "", `s${key}-`)}${picker("categories", "category", s.category ?? "", `s${key}-`)}
+    ${dateField(`s${key}-due`, "", s.due ?? "", "Subtask due date")}
     <button type="button" class="btn icon" data-remove-sub title="Delete subtask" aria-label="Delete subtask">🗑️</button></div>`;
 }
+
+function dateField(id, name, iso, label = "") {
+  // A text field in DD/MM/YYYY; clicking it opens a small calendar, and picking a day fills it in.
+  return `<div class="date-field"><input class="field" id="${id}" ${name ? `name="${name}"` : ""} value="${iso ? fullDate(iso) : ""}" autocomplete="off"
+    ${label ? `aria-label="${esc(label)}"` : ""}><input type="date" class="date-picker" tabindex="-1" aria-hidden="true" value="${esc(iso ?? "")}"></div>`;
+}
+document.addEventListener("click", (e) => {
+  const field = e.target.closest(".date-field .field");
+  if (!field) return;
+  const calendar = field.parentElement.querySelector(".date-picker");
+  calendar.value = parseDay8(field.value) || "";
+  try { calendar.showPicker(); } catch { /* the date can still be typed */ }
+});
+document.addEventListener("change", (e) => {
+  if (!e.target.matches(".date-picker")) return;
+  const field = e.target.parentElement.querySelector(".field");
+  field.value = e.target.value ? fullDate(e.target.value) : "";
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+});
 
 function partRow(p, i) {
   return `<div class="part-row" data-task-id="${esc(p.task_id ?? "")}">
@@ -927,8 +957,8 @@ function editSession(row) {
     const problems = [];
     const start = v.start === dateTimeText(row.start) ? row.start : parseDateTime(v.start);
     const end = v.end === dateTimeText(row.end) ? row.end : parseDateTime(v.end);
-    if (start === null) problems.push("Started: enter DD.MM.YYYY HH:MM.");
-    if (end === null) problems.push("Ended: enter DD.MM.YYYY HH:MM.");
+    if (start === null) problems.push("Started: enter DD/MM/YYYY HH:MM.");
+    if (end === null) problems.push("Ended: enter DD/MM/YYYY HH:MM.");
     const actual = Number(v.actual) * 60;
     if (!(actual >= 0)) problems.push("Work minutes: enter a number, 0 or more.");
     // Breaks left as they were keep their exact seconds; only retyped ones are read again.
@@ -1055,7 +1085,7 @@ function editPlan(plan, when, occurrenceDay) {
       <label for="f-task">Task</label><input class="field" id="f-task" name="task" value="${esc(plan.task)}">
       <label id="plan-subject-label">Subject</label>${picker("subjects", "subject", plan.subject, "plan-")}
       <label id="plan-category-label">Category</label>${picker("categories", "category", plan.category, "plan-")}
-      <label for="f-day">Date</label><input class="field" id="f-day" name="day" value="${fullDate(day)}">
+      <label for="f-day">Date</label>${dateField("f-day", "day", day)}
       <label for="f-start">Time</label>
       <div class="time-range"><input class="field" id="f-start" name="start" value="${clockOf(startMinutes)}" aria-label="Start time">
         <span>to</span><input class="field" id="f-end" name="end" value="${clockOf(startMinutes + Math.round(plan.duration / 60))}" aria-label="End time"></div>
@@ -1122,7 +1152,7 @@ function editPlan(plan, when, occurrenceDay) {
       const from = minutesOf(form.start.value);
       const to = minutesOf(form.end.value);
       const stamp = from === null ? null : parseDateTime(`${form.day.value} ${clockOf(from)}`);
-      if (stamp === null) problems.push("Date and start: enter DD.MM.YYYY and HH:MM.");
+      if (stamp === null) problems.push("Date and start: enter DD/MM/YYYY and HH:MM.");
       if (to === null || (from !== null && to <= from)) problems.push("End: enter a time after the start, as HH:MM.");
       if (repeatValue() === "Days" && !days.length) problems.push("Repeat: pick at least one day.");
       if (problems.length) {
@@ -1153,7 +1183,7 @@ function categoryRank(id) {
 function dueText(iso) {
   if (!iso) return "";
   const d = parseDay(iso);
-  return `${d.toLocaleString("en-GB", { weekday: "short" })} ${iso.slice(8)}.${iso.slice(5, 7)}`;
+  return `${d.toLocaleString("en-GB", { weekday: "short" })} ${iso.slice(8)}/${iso.slice(5, 7)}`;
 }
 
 function taskLine(t) {
@@ -1249,13 +1279,13 @@ function editSubtask(task, sub) {
     ["name", "Subtask", shown.name],
     ["subject", "Subject", shown.subject, { picker: "subjects" }],
     ["category", "Type", shown.category, { picker: "categories" }],
-    ["due", "Due", shown.due ? fullDate(shown.due) : ""],
+    ["due", "Due", shown.due, { date: true }],
     ["notes", "Notes", shown.notes],
   ], (v) => {
     const problems = [];
     if (!v.name.trim()) problems.push("Subtask: enter a name.");
     const due = v.due.trim() ? parseDay8(v.due) : "";
-    if (due === null) problems.push("Due: enter a date as DD.MM.YYYY.");
+    if (due === null) problems.push("Due: enter a date as DD/MM/YYYY.");
     if (problems.length) return problems;
     Object.assign(sub, { name: v.name.trim(), subject: v.subject, category: v.category, due, notes: v.notes.trim() });
     return [];
@@ -1263,7 +1293,7 @@ function editSubtask(task, sub) {
 }
 
 function parseDay8(text) {
-  const m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(text.trim());
+  const m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(text.trim());
   if (!m) return null;
   const date = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
   return date.getDate() === Number(m[1]) ? isoDate(date) : null;
@@ -1276,20 +1306,21 @@ function editTask(task) {
     ["name", "Task", task.name],
     ["subject", "Subject", task.subject, { picker: "subjects" }],
     ["category", "Type", task.category, { picker: "categories" }],
-    ["due", "Due", task.due ? fullDate(task.due) : ""],
+    ["due", "Due", task.due, { date: true }],
     ["notes", "Notes", task.notes],
-    ["subtasks", "Subtasks", task.subtasks ?? [], { subtasks: true }],
+    ["subtasks", "Subtasks", (task.subtasks ?? []).map((s) => subView(task, s)), { subtasks: true }],
   ], (v) => {
     const problems = [];
     if (!v.name.trim()) problems.push("Task: enter a name.");
     const due = v.due.trim() ? parseDay8(v.due) : "";
-    if (due === null) problems.push("Due: enter a date as DD.MM.YYYY.");
+    for (const sub of v.subtasks) {
+      sub.due = sub.dueText ? parseDay8(sub.dueText) : "";
+      if (sub.due === null) problems.push(`Subtask ${sub.name}: enter the due date as DD/MM/YYYY.`);
+    }
+    if (due === null) problems.push("Due: enter a date as DD/MM/YYYY.");
     if (problems.length) return problems;
-    // Existing subtasks keep their own subject, type, due date and notes; new ones start with the task's.
-    const subtasks = v.subtasks.map((s) => {
-      const old = task.subtasks?.find((x) => x.id === s.id);
-      return old ? { ...old, name: s.name, done: s.done } : { ...s, subject: v.subject, category: v.category, due, notes: "" };
-    });
+    // Subtasks keep their notes; their name, done, subject, type and due date come from the rows.
+    const subtasks = v.subtasks.map(({ dueText, ...s }) => ({ notes: "", ...task.subtasks?.find((x) => x.id === s.id), ...s }));
     Object.assign(task, { name: v.name.trim(), subject: v.subject, category: v.category, due, notes: v.notes.trim(), subtasks });
     if (!existing) data().tasks.push({ id: uid(), ...task });
     return [];

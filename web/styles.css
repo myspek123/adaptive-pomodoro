@@ -405,3 +405,14 @@ dialog.confirm { width: min(440px, 92vw); }
 .history-month .history-day, .subject-sessions .history-day { display: flex; justify-content: space-between; padding: 0 16px; }
 /* Month, Activities: a subject's work blocks open right under it. */
 .subject-sessions { margin: 0 0 12px 30px; }
+/* Date fields: the hidden native date input sits under the text field, so its small calendar opens right there. */
+.date-field { position: relative; }
+.date-field .date-picker { position: absolute; left: 0; bottom: 0; width: 100%; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
+.date-field .field { cursor: pointer; }
+/* Subtasks in the task editor: name, subject, type and due date on one line. */
+dialog:has(.sub-list) { width: min(1000px, 96vw); }
+.sub-row { grid-template-columns: 24px minmax(8rem, 1fr) 10rem 10rem 8.5rem 42px; }
+@media (max-width: 760px) {
+  .sub-row { grid-template-columns: 24px minmax(0, 1fr) 42px; }
+  .sub-row .picker, .sub-row .date-field { grid-column: 2 / 4; }
+}

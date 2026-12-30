@@ -240,7 +240,7 @@ await run(`document.querySelector('[data-section="Subjects & categories"]').clic
 check(await run(`pomodoro.timer.data.subjects[0].color`) === "#ff0000", "a subject's color changes from Data");
 check(await run(`(() => { const months = document.querySelectorAll("#list .history-month"); const first = months[0];
   return months.length >= 1 && first.open && /\\d+ min|\\dh/.test(first.querySelector("summary").textContent)
-    && /^[A-Z][a-z]+day \\d{2}\\.\\d{2}\\.\\d{4}/.test(first.querySelector(".history-day").textContent.trim())
+    && /^[A-Z][a-z]+day \\d{2}\\/\\d{2}\\/\\d{4}/.test(first.querySelector(".history-day").textContent.trim())
     && first.querySelectorAll(".history-day").length >= 3; })()`), "Settings History is grouped by month and day, each with its work time");
 await shot("13-history");
 check(await run(`[...document.querySelectorAll("#list .title")].some((t) => t.textContent === "Physics - Homework - Chemistry")`),
@@ -522,11 +522,30 @@ check(await run(`document.querySelector("#task").value === "Paper 2" && document
   "picking a suggestion fills in the task, subject and type");
 await run(`document.querySelector('[data-action="START FOCUS"]').click()`);
 await sleep(300);
-await run(`document.querySelector('[data-action="END FOCUS"]').click()`);
+await run(`pomodoro.timer.data.timer.accrued += 2400; pomodoro.timer.save(); document.querySelector('[data-action="END FOCUS"]').click()`);
 await sleep(200);
 check(await run(`document.querySelector("dialog").open && document.querySelector("dialog h2").textContent === "Is it done?"`),
   "END WORK on a task asks whether it is done");
-await run(`document.querySelector('dialog button[value="yes"]').click()`);
+await run(`document.querySelector('dialog button[value="no"]').click()`);
+await sleep(200);
+check(await run(`document.querySelector("dialog").open && document.querySelector("dialog h2").textContent === "Break time left"`),
+  "after Is it done?, END WORK still asks whether to keep the break time left");
+await run(`document.querySelector('dialog button[value="clear"]').click()`);
+await run(`pomodoro.timer.setFocusDetails({ task: "Paper 2", task_id: pomodoro.timer.data.tasks.find((t) => t.name === "Paper 2").id });
+  document.querySelector('[data-action="START FOCUS"]').click()`);
+await sleep(200);
+await run(`pomodoro.timer.data.timer.accrued += 4200; pomodoro.timer.save(); pomodoro.timer.command("TAKE LONG BREAK");
+  pomodoro.timer.data.timer.brk.start -= 300; pomodoro.timer.command("END BREAK"); pomodoro.render();`);
+await run(`document.querySelector('[data-action="END FOCUS"]').click()`);
+await sleep(200);
+if (await run(`document.querySelector("dialog h2")?.textContent === "Is it done?"`)) {
+  await run(`document.querySelector('dialog button[value="yes"]').click()`);
+  await sleep(200);
+}
+check(await run(`document.querySelector("dialog").open && document.querySelector("dialog h2").textContent === "Break time left"
+  && document.querySelector("dialog").textContent.includes("of long break")`),
+  "END WORK after a long break still offers to keep the long break time left");
+await run(`document.querySelector('dialog button[value="clear"]').click()`);
 check(await run(`pomodoro.timer.data.tasks.find((t) => t.name === "Paper 2").done === true`), "Mark as done ticks the task");
 await run(`if (document.querySelector("dialog").open) document.querySelector('dialog button[value="clear"]').click()`);
 await sleep(200);
@@ -587,8 +606,18 @@ check(await run(`(() => { const n = document.getElementById("notice"); return ge
   "notices are a small message, not a bar across the screen");
 await run(`document.querySelector('[data-page="Tasks"]').click()`);
 await run(`[...document.querySelectorAll("#task-list .task-row")][0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
-await run(`document.querySelector("[data-add-sub]").click(); document.querySelector(".sub-name").value = "Find sources";
-  document.querySelector('dialog button[value="save"]').click();`);
+await run(`document.querySelector("[data-add-sub]").click()`);
+check(await run(`(() => { const row = document.querySelector("dialog .sub-row");
+  return row.querySelector(".sub-name") && row.querySelector('[data-field="subject"]').dataset.value === document.querySelector("#f-subject").dataset.value
+    && row.querySelector('[data-field="category"]').dataset.value === document.querySelector("#f-category").dataset.value
+    && row.querySelector(".date-field .field").value === document.querySelector("#f-due").value && /^\\d{2}\\/\\d{2}\\/\\d{4}$/.test(document.querySelector("#f-due").value); })()`),
+  "Add subtask opens name, subject, type and due date, filled in from the task");
+await shot("15-add-subtask");
+check(await run(`(() => { const f = document.querySelector("#f-due"); f.click(); const c = f.parentElement.querySelector(".date-picker");
+  c.value = "2027-01-12"; c.dispatchEvent(new Event("change", { bubbles: true })); const ok = f.value === "12/01/2027";
+  c.value = pomodoro.timer.data.tasks.find((t) => t.name === "Bibliography").due; c.dispatchEvent(new Event("change", { bubbles: true })); return ok; })()`),
+  "picking a day in the due date calendar fills in the date as DD/MM/YYYY");
+await run(`document.querySelector(".sub-name").value = "Find sources"; document.querySelector('dialog button[value="save"]').click();`);
 check(await run(`(() => { const sub = document.querySelector("#task-list .subtask-row"), parent = sub?.previousElementSibling;
   return pomodoro.timer.data.tasks.some((t) => t.subtasks?.[0]?.name === "Find sources") && sub.textContent.includes("Find sources")
     && parent.classList.contains("task-row") && sub.getBoundingClientRect().left > parent.getBoundingClientRect().left + 20; })()`),
@@ -604,8 +633,8 @@ check(await run(`(() => { const sub = document.querySelector("#task-list .subtas
 await run(`document.querySelector("#task-list .subtask-row .task-name").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
 check(await run(`document.querySelector("dialog h2").textContent === "Edit subtask" && document.querySelector("#f-subject .picker-button .tag") !== null
   && document.querySelector("#f-due").value !== ""`), "double-clicking a subtask opens its own editor with subject, type and due date");
-await run(`{ const d = new Date(); d.setDate(d.getDate() + 20); document.querySelector("#f-due").value = String(d.getDate()).padStart(2, "0") + "."
-  + String(d.getMonth() + 1).padStart(2, "0") + "." + d.getFullYear(); document.querySelector('dialog button[value="save"]').click(); }`);
+await run(`{ const d = new Date(); d.setDate(d.getDate() + 20); document.querySelector("#f-due").value = String(d.getDate()).padStart(2, "0") + "/"
+  + String(d.getMonth() + 1).padStart(2, "0") + "/" + d.getFullYear(); document.querySelector('dialog button[value="save"]').click(); }`);
 check(await run(`(() => { const t = pomodoro.timer.data.tasks.find((x) => x.subtasks?.length); const s = t.subtasks[0];
   return s.due && s.due !== t.due && document.querySelector("#task-list .subtask-row .tc-due").textContent !== document.querySelector("#task-list .subtask-row").previousElementSibling.querySelector(".tc-due").textContent; })()`),
   "a subtask's due date can differ from its task's");

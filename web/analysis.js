@@ -202,7 +202,7 @@ export function hhmm(timestamp) {
 }
 
 export function fullDate(iso) {
-  // Visible full dates are DD.MM.YYYY.
+  // Visible full dates are DD/MM/YYYY (Yaron's choice for this app).
   const [y, m, d] = iso.split("-");
-  return `${d}.${m}.${y}`;
+  return `${d}/${m}/${y}`;
 }
