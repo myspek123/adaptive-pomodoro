@@ -376,6 +376,9 @@ check(await run(`document.querySelector(".footer-save").hidden && document.query
   "Appearance has no Save button and offers more timer digit fonts");
 await run(`{ const s = document.querySelector('[data-look="size"]'); s.value = "Large"; s.dispatchEvent(new Event("input", { bubbles: true })); }`);
 check(await run(`getComputedStyle(document.documentElement).fontSize`) === "18px", "text size changes immediately");
+check(await run(`(() => { const px = (sel) => parseFloat(getComputedStyle(document.querySelector(sel)).fontSize);
+  return px(".screen-link") > 15.5 && px(".sections button") > 15.5 && px(".setting") >= 18; })()`),
+  "the chosen text size applies everywhere, not only to body text");
 await run(`{ const c = document.querySelector('[data-look="focus"]'); c.value = "#123456"; c.dispatchEvent(new Event("input", { bubbles: true })); }`);
 check(await run(`getComputedStyle(document.documentElement).getPropertyValue("--focus").trim()`) === "#123456", "a single color can be changed on top of a template");
 await shot("7-appearance");
@@ -614,6 +617,9 @@ await run(`if (document.querySelector("dialog").open) document.querySelector('di
   document.querySelector('[data-page="Calendar"]').click();`);
 await sleep(200);
 check(await run(`[...document.querySelectorAll(".month .due-chip .chip-name")].some((c) => c.textContent === "Bibliography")`), "Month shows open tasks on their due day");
+check(await run(`(() => { const c = document.querySelector(".month .due-chip"); return parseFloat(getComputedStyle(c).fontSize) >= 14
+  && [...document.querySelectorAll(".month .tile")].every((t) => t.querySelectorAll(".due-chip").length <= 3); })()`),
+  "Month deadlines are at least 14 px and show up to three per day");
 await run(`document.querySelector('[data-cal-view="Deadlines"]').click()`);
 check(await run(`!document.querySelector(".month .tile .m") && document.querySelector(".month .due-chip") !== null`), "Deadlines view hides work time");
 await run(`document.querySelector('[data-cal-view="Work"]').click()`);

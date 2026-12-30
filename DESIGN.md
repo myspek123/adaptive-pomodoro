@@ -25,3 +25,5 @@ Task suggestions (What are you working on?, Switch task, and the Task field when
 Every break counts as a break, however short (Yaron, 30.12.2026; the earlier rule that breaks under 60 seconds count as work is removed). The Break time after BACK TO WORK is exactly what showed when it was clicked.
 
 Calendar deadlines show done and open tasks in priority order, each task followed by its subtasks due that day, with a tiny done box on the right that ticks or unticks them. In Week the deadline columns line up with the calendar columns and the day names appear once, above the deadlines.
+
+All text sizes follow the Text size chosen in Appearance (sizes are relative to it, never under 14 px); only the timer digits have their own size. Calendar day names and hour labels use the main text color. Month shows up to three deadlines per day, then "+N more".

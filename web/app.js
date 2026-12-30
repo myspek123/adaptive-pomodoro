@@ -88,7 +88,9 @@ function askConfirm(message, ok = "Delete") {
 function measureWidth(texts, extra) {
   // Width of the longest label, so a column fits it without wasting room.
   const ctx = (measureWidth.ctx ??= document.createElement("canvas").getContext("2d"));
-  ctx.font = `14px ${getComputedStyle(document.documentElement).getPropertyValue("--font") || "serif"}`;
+  // Measured at the size labels are shown in: 0.875 of the chosen text size, never under 14 px.
+  const size = Math.max(14, parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.875);
+  ctx.font = `${size}px ${getComputedStyle(document.documentElement).getPropertyValue("--font") || "serif"}`;
   return Math.ceil(Math.max(0, ...texts.map((t) => ctx.measureText(t).width))) + extra;
 }
 
@@ -1615,11 +1617,11 @@ function monthView() {
     const scheduled = day >= today() && gridPlans.some((p) => localDay(p.start) === day && !p.done);
     const color = seconds ? `color-mix(in srgb, #9caf88 ${Math.round(20 + 22 * share)}%, var(--panel))`
       : scheduled ? "color-mix(in srgb, #c98b78 22%, var(--panel))" : "var(--panel)";
-    const rest = data().rests.includes(day) ? '<span class="muted" style="float:right;font-size:14px">Rest</span>' : "";
+    const rest = data().rests.includes(day) ? '<span class="muted rest-mark">Rest</span>' : "";
     return `<div class="tile ${day === today() ? "today" : ""} ${seconds ? "worked" : ""} ${scheduled && !seconds ? "planned" : ""} ${outside ? "outside" : ""}" data-day="${day}"
       title="${seconds ? `${focusText(seconds)} worked` : scheduled ? "Planned" : ""}" style="background:${color}">
       <div class="n">${Number(day.slice(8))}${rest}</div>
-      ${seconds ? `<div class="m">${focusText(seconds)}</div>` : ""}${show === "Work" ? "" : dueChips(day, 2)}</div>`;
+      ${seconds ? `<div class="m">${focusText(seconds)}</div>` : ""}${show === "Work" ? "" : dueChips(day, 3)}</div>`;
   }).join("");
   // Month history: focus time grouped by subject, by category and by activity.
   const bySubject = new Map();
