@@ -549,7 +549,7 @@ function streakHtml() {
     <div>Today ${focusText(done)} of ${focusText(goal)}</div>
     <div class="bar"><div style="width:${Math.min(100, 100 * done / goal)}%"></div></div>
     <div class="${done >= goal ? "" : "muted"}">${status}</div>
-    <div class="muted" style="margin-top:4px">Longest ${plural(longest)}</div>`;
+    <div class="muted" style="margin-top:4px">Longest streak ${plural(longest)}</div>`;
 }
 
 function paintTimer() {
@@ -629,10 +629,47 @@ document.addEventListener("visibilitychange", () => {
 // ---------- history ----------
 
 function historyView(target) {
-  const rows = [...data().sessions].sort((a, b) => b.start - a.start);
-  target.innerHTML = `<h2>History</h2>${rows.length ? "" : '<p class="muted">No work sessions yet.</p>'}
-    <div id="list">${rows.map(sessionCard).join("")}</div>`;
+  // Grouped by month (the latest open, older ones folded) and by day, each with its work time.
+  const months = groupedHistory(liveSessions());
+  target.innerHTML = `<h2>History</h2>${months.length ? "" : '<p class="muted">No work sessions yet.</p>'}
+    <div id="list">${months.map(([month, days], i) => `<details class="history-month" ${i === 0 ? "open" : ""}>
+      <summary><span>${parseDay(`${month}-01`).toLocaleString("en-GB", { month: "long", year: "numeric" })}</span>
+        <b>${focusText(days.reduce((sum, [, rows]) => sum + workOf(rows), 0))}</b></summary>
+      ${dayGroups(days)}</details>`).join("")}</div>`;
   bindSessionList(target.querySelector("#list"));
+}
+
+function workOf(rows) {
+  return rows.reduce((sum, r) => sum + (r.actual ?? 0), 0);
+}
+
+function groupedHistory(sessions) {
+  // [[YYYY-MM, [[day, rows newest first], ...]], ...], newest first.
+  const months = new Map();
+  for (const row of [...sessions].sort((a, b) => b.start - a.start)) {
+    const day = localDay(row.start);
+    const days = months.get(day.slice(0, 7)) ?? new Map();
+    months.set(day.slice(0, 7), days);
+    days.set(day, [...(days.get(day) ?? []), row]);
+  }
+  return [...months].map(([month, days]) => [month, [...days]]);
+}
+
+function dayGroups(days) {
+  return days.map(([day, rows]) => `<h3 class="history-day"><span>${parseDay(day).toLocaleString("en-GB", { weekday: "long" })} ${fullDate(day)}</span>
+    <span>${focusText(workOf(rows))}</span></h3>${rows.map(sessionCard).join("")}`).join("");
+}
+
+function showSubjectSessions(card, first, last) {
+  // Month, Activities: every work block of one subject this month opens under it; double-click again closes it.
+  const open = card.nextElementSibling?.classList.contains("subject-sessions");
+  card.parentElement.querySelectorAll(".subject-sessions").forEach((box) => box.remove());
+  if (open) return;
+  const subject = card.dataset.activity;
+  const counts = (row) => (partsOf(row).length ? partsOf(row).some((p) => (p.subject ?? "") === subject) : (row.subject ?? "") === subject);
+  const rows = liveSessions().filter((r) => localDay(r.start) >= first && localDay(r.start) <= last && counts(r));
+  card.insertAdjacentHTML("afterend", `<div class="subject-sessions">${dayGroups(groupedHistory(rows).flatMap(([, days]) => days))}</div>`);
+  bindSessionList(card.nextElementSibling);
 }
 
 function bindSessionList(list) {
@@ -649,24 +686,6 @@ function openSession(id) {
   const row = data().sessions.find((r) => r.id === id);
   if (row) editSession(row);
   else if (timer.state.id === id) editLive();
-}
-
-function sessionsOn(day) {
-  // A calendar day runs 07:00 to 07:00, the same as the Day view.
-  const [begin, finish] = dayWindow(day);
-  return liveSessions().filter((r) => r.start >= begin && r.start < finish).sort((a, b) => a.start - b.start);
-}
-
-function dayHistory(days) {
-  // Under Day and Week: the sessions of each day, newest day first in a week.
-  const label = (day) => `${parseDay(day).toLocaleString("en-GB", { weekday: "long" })} ${fullDate(day)}`;
-  if (days.length === 1) {
-    const rows = sessionsOn(days[0]);
-    return `<h2>History</h2>${rows.length ? rows.map(sessionCard).join("") : '<p class="muted">No work sessions this day.</p>'}`;
-  }
-  const groups = days.map((day) => [day, sessionsOn(day)]).filter(([, rows]) => rows.length).reverse();
-  return `<h2>History</h2>${groups.length ? groups.map(([day, rows]) =>
-    `<h3 class="history-day">${label(day)}</h3>${rows.map(sessionCard).join("")}`).join("") : '<p class="muted">No work sessions this week.</p>'}`;
 }
 
 function sessionCard(row) {
@@ -1433,7 +1452,7 @@ function monthView() {
   }
   const subjectRow = (id) => data().subjects.find((s) => s.id === id) ?? { name: "Deleted subject", color: currentLook().muted };
   const group = (title, map, item) => map.size ? `${title ? `<h3 class="history-day">${title}</h3>` : ""}${[...map].sort((a, b) => b[1] - a[1]).map(([key, seconds]) =>
-    `<div class="card"><div class="grow">${item(key)}</div><b>${focusText(seconds)}</b></div>`).join("")}` : "";
+    `<div class="card editable" data-activity="${esc(key)}" title="Double-click to see each time"><div class="grow">${item(key)}</div><b>${focusText(seconds)}</b></div>`).join("")}` : "";
   const history = group("", bySubject, (id) => id ? tag(subjectRow(id)) : '<span class="muted">No subject</span>');
   document.getElementById("cal-body").innerHTML = `<div class="month">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => `<div class="head">${w}</div>`).join("")}${tiles}</div>
     <h2>Activities</h2>
@@ -1450,6 +1469,8 @@ function monthView() {
     if (e.target.closest("button")) return;
     const planKey = e.target.closest("[data-plan-edit]")?.dataset.planEdit;
     if (planKey) openPlan(planKey);
+    const activity = e.target.closest("[data-activity]");
+    if (activity && !e.target.closest(".subject-sessions")) showSubjectSessions(activity, first, last);
   });
 }
 
@@ -1506,9 +1527,7 @@ function timeline(days) {
         <span><span class="box" style="background:var(--focus);border-color:var(--focus)"></span>Work ${focusText(totals.focus)}</span>
         <span class="${totals.break ? "" : "zero-total"}"><span class="box" style="border-color:var(--break)"></span>Break ${focusText(totals.break)}</span>
       </div>
-    <div class="timeline" id="timeline"></div>
-    <div id="day-history">${dayHistory(days)}</div>`;
-  bindSessionList(body.querySelector("#day-history"));
+    <div class="timeline" id="timeline"></div>`;
   const box = document.getElementById("timeline");
   const draw = () => drawTimeline(box, days, windows, blocks, plans);
   draw();
@@ -1736,7 +1755,7 @@ function insightsView(target) {
   const metric = (title, value) => `<div class="card"><div class="grow"><div class="title">${title}</div><div class="muted">${value}</div></div></div>`;
   const parts = [
     metric("Work goals", `Today ${focusText(totals[day] ?? 0)} of ${goal} min · This week ${focusText(total)} of ${weekly} min · Last week ${focusText(previous)}`),
-    metric("Consistency", `Current streak ${current} days · Longest ${longest} days · Highest day ${focusText(Math.max(0, ...Object.values(totals)))}`),
+    metric("Consistency", `Current streak ${current} days · Longest streak ${longest} days · Highest day ${focusText(Math.max(0, ...Object.values(totals)))}`),
     metric("Weekly commitments", due.length ? `${Math.round(100 * completed / due.length)}% completed (${completed} of ${due.length}) · ${due.length - completed} missed` : "No commitments due this week."),
   ];
   if (rows.length) {

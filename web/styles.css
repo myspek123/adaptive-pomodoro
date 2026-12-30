@@ -237,7 +237,6 @@ dialog h2 { margin: 0; }
 .tile.worked .m { color: var(--ink); font-weight: 600; }
 
 .history-day { font-size: 15px; color: var(--muted); margin: 14px 0 6px; font-weight: 600; }
-#day-history { margin-top: 18px; }
 
 .time-range { display: flex; align-items: center; gap: 8px; }
 .time-range .field { width: 96px; text-align: center; }
@@ -398,3 +397,11 @@ dialog.confirm { width: min(440px, 92vw); }
 .subtask-row { margin-left: 40px; padding: 8px 16px; gap: 14px 24px; font-size: inherit; }
 .subtask-row .task-name { font-weight: 500; }
 @media (max-width: 760px) { .task-row { grid-template-columns: 24px minmax(0, 1fr) auto; } .subtask-row { margin-left: 24px; } }
+/* History: months fold open, each day shows its work time on the right. */
+.history-month { margin-bottom: 8px; }
+.history-month > summary { display: flex; justify-content: space-between; align-items: center; cursor: pointer; padding: 10px 16px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius, 8px); font-size: 17px; font-weight: 700; }
+.history-month[open] > summary { margin-bottom: 4px; }
+.history-month .history-day, .subject-sessions .history-day { display: flex; justify-content: space-between; padding: 0 16px; }
+/* Month, Activities: a subject's work blocks open right under it. */
+.subject-sessions { margin: 0 0 12px 30px; }

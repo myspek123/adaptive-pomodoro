@@ -98,6 +98,7 @@ check(await run(`getComputedStyle(document.querySelector("#menu-toggle")).displa
   "desktop shows the four requested tabs in order");
 check(await run(`pomodoro.timer.settings.short_work === 25 && pomodoro.timer.settings.long_earn === 10`), "old ratio settings became minute pairs");
 check(await run(`document.querySelector(".streak-number").textContent.trim()`) === "3 days", "streak counts the three sample days");
+check(await run(`document.querySelector("#streak").textContent.includes("Longest streak 3 days")`), "the streak panel says Longest streak 3 days");
 await shot("1-timer");
 
 // Timer: start, pause, resume, end with automatic break.
@@ -150,8 +151,7 @@ check(await run(`[...document.querySelectorAll("#actions button")].map((b) => b.
 check(await run(`document.querySelector("#earned").textContent.includes("Long break in")`), "the Timer says when the long break unlocks");
 await run(`document.querySelector('[data-page="Calendar"]').click(); document.querySelector('[data-span="Day"]').click()`);
 await sleep(300);
-check(await run(`document.querySelector("#day-history").textContent.includes("In progress")
-  && [...document.querySelectorAll(".timeline .block .l")].some((l) => l.textContent.includes("–now"))`),
+check(await run(`[...document.querySelectorAll(".timeline .block .l")].some((l) => l.textContent.includes("–now"))`),
   "the running session shows in the calendar with its start time and no end");
 await run(`document.querySelector('[data-page="Timer"]').click()`);
 await sleep(300);
@@ -238,6 +238,11 @@ await run(`document.querySelector('[data-section="Subjects & categories"]').clic
   document.querySelector("#f-name").value = "Physics"; document.querySelector('dialog button[value="save"]').click();
   document.querySelector('[data-section="History"]').click();`);
 check(await run(`pomodoro.timer.data.subjects[0].color`) === "#ff0000", "a subject's color changes from Data");
+check(await run(`(() => { const months = document.querySelectorAll("#list .history-month"); const first = months[0];
+  return months.length >= 1 && first.open && /\\d+ min|\\dh/.test(first.querySelector("summary").textContent)
+    && /^[A-Z][a-z]+day \\d{2}\\.\\d{2}\\.\\d{4}/.test(first.querySelector(".history-day").textContent.trim())
+    && first.querySelectorAll(".history-day").length >= 3; })()`), "Settings History is grouped by month and day, each with its work time");
+await shot("13-history");
 check(await run(`[...document.querySelectorAll("#list .title")].some((t) => t.textContent === "Physics - Homework - Chemistry")`),
   "History titles read Subject - Category - Task, and renaming a subject updates them");
 await run(`document.querySelector("#list .card .muted").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
@@ -325,8 +330,8 @@ check(await run(`document.querySelectorAll(".timeline .day-head").length`) === 7
 check(await run(`[...document.querySelectorAll(".timeline .block .t")].some((t) => t.textContent === "Quick review")
   && ![...document.querySelectorAll(".timeline .block .t")].some((t) => t.textContent.includes(" - "))`),
   "Week blocks show the task name, not the subject or category");
-check(await run(`document.querySelectorAll("#day-history .history-day").length >= 1 && document.querySelectorAll("#day-history .card").length >= 2`),
-  "Week view lists its history under the calendar, separated by day");
+check(await run(`!document.querySelector("#cal-body .card, #cal-body h2")`),
+  "Week view has no history list under the calendar");
 await shot("5-week");
 check(await run(`(() => { document.querySelector(".timeline .block").click(); return !document.querySelector("dialog").open; })()`),
   "a single click on a calendar block does not open the editor");
@@ -390,6 +395,13 @@ check(await run(`document.querySelector("#cal-body").textContent.includes("Activ
   "Month shows Activities per subject only");
 check(await run(`(() => { const h = [...document.querySelectorAll("#cal-body h2")].map((x) => x.textContent); return h.indexOf("Activities") < h.indexOf("Planned blocks"); })()`),
   "Month lists Activities before Planned blocks");
+await run(`document.querySelector("[data-activity] .grow").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+check(await run(`(() => { const card = document.querySelector("[data-activity]"), box = card.nextElementSibling;
+  return box?.classList.contains("subject-sessions") && box.querySelectorAll(".card[data-edit]").length >= 1 && box.querySelector(".history-day") !== null; })()`),
+  "double-clicking a subject in Activities opens every time it was worked on this month");
+await shot("14-month-activity");
+await run(`document.querySelector("[data-activity] .grow").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+check(await run(`!document.querySelector(".subject-sessions")`), "double-clicking it again closes the list");
 await run(`document.querySelector('[data-plan]').click()`);
 check(await run(`document.querySelector("#f-start").value === "09:00" && document.querySelector("#f-end").value === "10:00"`),
   "a new focus block starts with a one-hour start and end time");
