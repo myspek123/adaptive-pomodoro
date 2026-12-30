@@ -1004,9 +1004,11 @@ function openCalendar(field) {
     }
     const day = e.target.closest("[data-pick-day]")?.dataset.pickDay;
     if (day) {
+      // The calendar stays open, showing the new choice, until you click somewhere else.
       field.value = fullDate(day);
-      closeCalendar();
       field.dispatchEvent(new Event("input", { bubbles: true }));
+      month = day.slice(0, 7);
+      draw();
     }
   });
   pop.addEventListener("change", (e) => {

@@ -661,8 +661,14 @@ await run(`{ const m = document.querySelector(".mc-month").value; document.query
 check(await run(`window.__moved`), "the arrows move the small calendar to the next month");
 await run(`{ const y = document.querySelector(".mc-year"); y.value = "2027"; document.querySelector(".mc-month").value = "0"; y.dispatchEvent(new Event("change", { bubbles: true })); }`);
 await run(`document.querySelector('.mini-cal [data-pick-day="2027-01-12"]').click()`);
-check(await run(`document.querySelector("#f-due").value === "12/01/2027" && !document.querySelector(".mini-cal")`),
-  "choosing a month and year, then a day, fills in the date as DD/MM/YYYY and closes the calendar");
+check(await run(`document.querySelector("#f-due").value === "12/01/2027" && document.querySelector(".mini-cal") !== null
+  && document.querySelector('.mini-cal [data-pick-day="2027-01-12"]').getAttribute("aria-pressed") === "true"`),
+  "choosing a month and year, then a day, fills in the date as DD/MM/YYYY and the calendar stays open");
+await run(`document.querySelector('.mini-cal [data-pick-day="2027-01-14"]').click()`);
+check(await run(`document.querySelector("#f-due").value === "14/01/2027" && document.querySelector(".mini-cal") !== null`),
+  "picking another day changes the date and the calendar still stays open");
+await run(`document.querySelector("dialog h2").click()`);
+check(await run(`!document.querySelector(".mini-cal")`), "clicking somewhere else closes the calendar");
 await run(`document.querySelector("#f-due").value = window.__due`);
 await run(`document.querySelector(".sub-name").value = "Find sources"; document.querySelector('dialog button[value="save"]').click();`);
 check(await run(`(() => { const sub = document.querySelector("#task-list .subtask-row"), parent = sub?.previousElementSibling;
