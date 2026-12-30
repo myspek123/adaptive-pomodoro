@@ -61,3 +61,20 @@ The `web` folder is the browser app for phone and PC. Stage 1 saves on the devic
 - Tests: `node --test tests/model.test.mjs` (timer rules) and `node tests/browser-check.mjs http://127.0.0.1:8791/ <screenshot folder>` (clicks every screen in headless Chrome).
 - Keep screen on: uses the browser Screen Wake Lock, which Chrome on Android supports while the app is open and visible.
 - SWITCH TASK (agreed 29.12.2026): change task mid-session without stopping the clock; the work block records each part with its own minutes, the calendar shows one block with a stripe per task, History lists the parts.
+
+## Google Sheet sync and backup (30.12.2026)
+
+- **Where data lives:** each browser keeps a working copy; the Google Sheet "Adaptive Pomodoro data" in Yaron's Google account holds the main copy. The user gets view-only access; edits in the Sheet do not flow back to the app.
+- **Script:** `apps-script/Code.js`, pushed with the default clasp account: `clasp push --force`, then redeploy the existing deployment (`clasp deploy -i <deployment id>`) so the web address stays the same. The deployment id and web address are only in the private `sync-connection.txt`.
+- **Secrets:** the sync key and Sheet id are in `apps-script/Secret.js`; the address and key for devices are in `sync-connection.txt`. Both are git-ignored and must never be committed or pasted in chat.
+- **Backup:** the script copies the full data to a hidden tab once a week and keeps the last two. Google also keeps the Sheet's version history. Settings, Data, Save backup still downloads a file.
+- **Merge:** every item has a change time (`data.meta`); devices merge item by item, the later change wins, a replaced change shows "Keep mine". Screen-on and notifications stay per device.
+- **Tests:** `node --test tests/model.test.mjs tests/sync.test.mjs`, `node tests/browser-check.mjs`, and `node tests/sync-check.mjs 8791 <screenshot folder>` (two devices through a stand-in Sheet).
+
+### Move to the new address (in progress)
+
+1. Done: Sheet and script created and authorised; the first device connected on the old address; the Sheet's copy matched its tabs (checked 30.12.2026).
+2. Done: repository `workspace-planner/workspace-planner.github.io` created and pushed (git remote `planner`); push every change to both `origin` and `planner` until the move is finished.
+3. Waiting: GitHub's first Pages build of https://workspace-planner.github.io (GitHub Actions was degraded on 30.12.2026).
+4. Next: open the new address on each device, connect with `sync-connection.txt`, check the data arrived.
+5. Then: replace the old site's app with a page that sends visitors to https://workspace-planner.github.io/web/.
