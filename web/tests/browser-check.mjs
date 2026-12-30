@@ -240,10 +240,10 @@ await run(`document.querySelector('[data-section="Subjects & categories"]').clic
 check(await run(`pomodoro.timer.data.subjects[0].color`) === "#ff0000", "a subject's color changes from Data");
 check(await run(`(() => { const months = document.querySelectorAll("#list .history-month"); const first = months[0];
   return months.length >= 1 && first.open && /\\d+ min|\\dh/.test(first.querySelector("summary").textContent)
-    && /^[A-Z][a-z]+day \\d{2}\\/\\d{2}\\/\\d{4}/.test(first.querySelector(".history-day").textContent.trim())
+    && /^[A-Z][a-z]+day, [A-Z][a-z]+ \\d{1,2}, \\d{4}/.test(first.querySelector(".history-day").textContent.trim())
     && first.querySelectorAll(".history-day").length >= 3; })()`), "Settings History is grouped by month and day, each with its work time");
 check(await run(`(() => { const week = document.querySelector("#list .history-month[open] .history-week");
-  return week && !week.open && /^\\d{2}\\/\\d{2}\\/\\d{4} – \\d{2}\\/\\d{2}\\/\\d{4}/.test(week.querySelector("summary").textContent.trim())
+  return week && !week.open && /^[A-Z][a-z]+ \\d{1,2}, \\d{4}\\s+to\\s+[A-Z][a-z]+ \\d{1,2}, \\d{4}/.test(week.querySelector("summary").textContent.trim())
     && !week.querySelector(".history-day").checkVisibility()
     && week.getBoundingClientRect().left > week.closest(".history-month").getBoundingClientRect().left + 20; })()`),
   "each month lists its weeks, Monday to Sunday, as folded indented rows");
@@ -622,10 +622,24 @@ check(await run(`(() => { const row = document.querySelector("dialog .sub-row");
     && row.querySelector(".date-field .field").value === document.querySelector("#f-due").value && /^\\d{2}\\/\\d{2}\\/\\d{4}$/.test(document.querySelector("#f-due").value); })()`),
   "Add subtask opens name, subject, type and due date, filled in from the task");
 await shot("15-add-subtask");
-check(await run(`(() => { const f = document.querySelector("#f-due"); f.click(); const c = f.parentElement.querySelector(".date-picker");
-  c.value = "2027-01-12"; c.dispatchEvent(new Event("change", { bubbles: true })); const ok = f.value === "12/01/2027";
-  c.value = pomodoro.timer.data.tasks.find((t) => t.name === "Bibliography").due; c.dispatchEvent(new Event("change", { bubbles: true })); return ok; })()`),
-  "picking a day in the due date calendar fills in the date as DD/MM/YYYY");
+check(await run(`(() => { const button = document.querySelector("dialog .sub-row .picker-button"); button.click();
+  const r = button.parentElement.querySelector(".picker-list").getBoundingClientRect(); const ok = r.top >= 0 && r.bottom <= innerHeight;
+  button.click(); return ok; })()`), "a subtask's dropdown opens fully on screen");
+await run(`window.__due = document.querySelector("#f-due").value; document.querySelector("#f-due").click()`);
+check(await run(`(() => { const cal = document.querySelector(".mini-cal"); if (!cal) return false;
+  const bg = (sel) => getComputedStyle(cal.querySelector(sel)).backgroundColor;
+  const r = cal.getBoundingClientRect();
+  return bg(".mc-day.weekend") !== bg(".mc-day:not(.weekend)") && bg(".mc-dow") !== bg(".mc-day:not(.weekend)")
+    && cal.querySelectorAll(".mc-dow").length === 7 && r.bottom <= innerHeight && r.top >= 0; })()`),
+  "clicking the due date opens the small calendar, with weekends and the day names shaded");
+await shot("16-calendar");
+await run(`{ const m = document.querySelector(".mc-month").value; document.querySelector('.mini-cal [data-mc-move="1"]').click(); window.__moved = document.querySelector(".mc-month").value !== m; }`);
+check(await run(`window.__moved`), "the arrows move the small calendar to the next month");
+await run(`{ const y = document.querySelector(".mc-year"); y.value = "2027"; document.querySelector(".mc-month").value = "0"; y.dispatchEvent(new Event("change", { bubbles: true })); }`);
+await run(`document.querySelector('.mini-cal [data-pick-day="2027-01-12"]').click()`);
+check(await run(`document.querySelector("#f-due").value === "12/01/2027" && !document.querySelector(".mini-cal")`),
+  "choosing a month and year, then a day, fills in the date as DD/MM/YYYY and closes the calendar");
+await run(`document.querySelector("#f-due").value = window.__due`);
 await run(`document.querySelector(".sub-name").value = "Find sources"; document.querySelector('dialog button[value="save"]').click();`);
 check(await run(`(() => { const sub = document.querySelector("#task-list .subtask-row"), parent = sub?.previousElementSibling;
   return pomodoro.timer.data.tasks.some((t) => t.subtasks?.[0]?.name === "Find sources") && sub.textContent.includes("Find sources")

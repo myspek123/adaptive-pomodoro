@@ -4,7 +4,7 @@ import {
 } from "./analysis.js";
 import { ALERT_TONES, alertPreferences, BEEP_SPEEDS, COLORS, normalize, Timer, uid } from "./model.js";
 import { playAlert, unlockAudio } from "./sound.js";
-import { dueLabel, notionTasks, sortTasks, taskGroups, TYPE_COLORS, TYPE_ORDER } from "./tasks.js";
+import { dueLabel, longDate, notionTasks, sortTasks, taskGroups, TYPE_COLORS, TYPE_ORDER } from "./tasks.js";
 
 const KEY = "adaptive-pomodoro";
 const FONTS = {
@@ -455,9 +455,11 @@ function openPicker(box) {
       list.classList.remove("up");
       const below = window.innerHeight - other.getBoundingClientRect().bottom;
       const above = other.getBoundingClientRect().top;
-      if (list.offsetHeight + 16 > below && above > below && list.offsetHeight + 16 <= above) list.classList.add("up");
-      // If it fits neither way, scroll the page just enough to show the whole list.
-      else if (list.offsetHeight + 16 > below) list.scrollIntoView({ block: "nearest" });
+      // In a pop-up the page cannot scroll, so a list that does not fit below always opens towards the larger space.
+      const inPopup = Boolean(other.closest("dialog"));
+      if (list.offsetHeight + 16 > below && above > below && (inPopup || list.offsetHeight + 16 <= above)) list.classList.add("up");
+      // On the page, a list that fits neither way scrolls the page just enough to show it.
+      else if (list.offsetHeight + 16 > below && !inPopup) list.scrollIntoView({ block: "nearest" });
     }
   }
 }
@@ -645,7 +647,7 @@ function weekGroups(days) {
   const weeks = new Map();
   for (const [day, rows] of days) weeks.set(weekStart(day), [...(weeks.get(weekStart(day)) ?? []), [day, rows]]);
   return [...weeks].map(([monday, list]) => `<details class="history-week">
-    <summary><span>${fullDate(monday)} – ${fullDate(addDays(monday, 6))}</span>
+    <summary><span class="week-dates"><span>${longDate(monday)}</span> <span class="to">to</span> <span>${longDate(addDays(monday, 6))}</span></span>
       <b>${focusText(list.reduce((sum, [, rows]) => sum + workOf(rows), 0))}</b></summary>
     ${dayGroups(list)}</details>`).join("");
 }
@@ -667,7 +669,7 @@ function groupedHistory(sessions) {
 }
 
 function dayGroups(days) {
-  return days.map(([day, rows]) => `<h3 class="history-day"><span>${parseDay(day).toLocaleString("en-GB", { weekday: "long" })} ${fullDate(day)}</span>
+  return days.map(([day, rows]) => `<h3 class="history-day"><span>${parseDay(day).toLocaleString("en-US", { weekday: "long" })}, ${longDate(day)}</span>
     <span>${focusText(workOf(rows))}</span></h3>${rows.map(sessionCard).join("")}`).join("");
 }
 
@@ -924,23 +926,90 @@ function subtaskRow(s) {
 }
 
 function dateField(id, name, iso, label = "") {
-  // A text field in DD/MM/YYYY; clicking it opens a small calendar, and picking a day fills it in.
+  // A text field in DD/MM/YYYY; clicking it opens the app's small calendar, and picking a day fills it in.
   return `<div class="date-field"><input class="field" id="${id}" ${name ? `name="${name}"` : ""} value="${iso ? fullDate(iso) : ""}" autocomplete="off"
-    ${label ? `aria-label="${esc(label)}"` : ""}><input type="date" class="date-picker" tabindex="-1" aria-hidden="true" value="${esc(iso ?? "")}"></div>`;
+    ${label ? `aria-label="${esc(label)}"` : ""}></div>`;
+}
+
+const MONTHS = Array.from({ length: 12 }, (_, m) => new Date(2026, m, 1).toLocaleString("en-US", { month: "long" }));
+
+function closeCalendar() {
+  document.querySelectorAll(".mini-cal").forEach((pop) => pop.remove());
+}
+
+function openCalendar(field) {
+  // Small month calendar in the app's colors: weekends shaded, arrows and month and year lists to move around.
+  closeCalendar();
+  const pop = document.createElement("div");
+  pop.className = "mini-cal";
+  field.parentElement.append(pop);
+  let month = (parseDay8(field.value) || today()).slice(0, 7);
+  const draw = () => {
+    const first = `${month}-01`;
+    const [year, monthIndex] = [Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1];
+    const picked = parseDay8(field.value);
+    const gridStart = weekStart(first);
+    const last = isoDate(new Date(year, monthIndex + 1, 0));
+    const count = daysBetween(gridStart, addDays(weekStart(last), 6)) + 1;
+    const thisYear = Number(today().slice(0, 4));
+    const years = [...new Set([...Array.from({ length: 9 }, (_, i) => thisYear - 3 + i), year])].sort((a, b) => a - b);
+    pop.innerHTML = `<div class="mc-head">
+        <button type="button" class="mc-arrow" data-mc-move="-1" title="Previous month" aria-label="Previous month"><span aria-hidden="true"></span></button>
+        <select class="field mc-month" aria-label="Month">${MONTHS.map((name, i) => `<option value="${i}" ${i === monthIndex ? "selected" : ""}>${name}</option>`).join("")}</select>
+        <select class="field mc-year" aria-label="Year">${years.map((y) => `<option ${y === year ? "selected" : ""}>${y}</option>`).join("")}</select>
+        <button type="button" class="mc-arrow next" data-mc-move="1" title="Next month" aria-label="Next month"><span aria-hidden="true"></span></button>
+      </div>
+      <div class="mc-grid">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w, i) => `<div class="mc-dow ${i > 4 ? "weekend" : ""}">${w}</div>`).join("")}
+        ${Array.from({ length: count }, (_, n) => {
+          const day = addDays(gridStart, n);
+          const weekend = n % 7 > 4;
+          return `<button type="button" class="mc-day ${weekend ? "weekend" : ""} ${day.slice(0, 7) !== month ? "outside" : ""} ${day === today() ? "today" : ""}"
+            data-pick-day="${day}" aria-pressed="${day === picked}" aria-label="${fullDate(day)}">${Number(day.slice(8))}</button>`;
+        }).join("")}</div>
+      <div class="mc-foot"><button type="button" class="mc-today" data-pick-day="${today()}">Today</button></div>`;
+    // Opens upwards when there is more room above than below.
+    pop.classList.remove("up");
+    const box = field.getBoundingClientRect();
+    if (box.bottom + pop.offsetHeight + 12 > innerHeight && box.top > innerHeight - box.bottom) pop.classList.add("up");
+  };
+  pop.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const move = e.target.closest("[data-mc-move]")?.dataset.mcMove;
+    if (move) {
+      const d = parseDay(`${month}-01`);
+      month = isoDate(new Date(d.getFullYear(), d.getMonth() + Number(move), 1)).slice(0, 7);
+      return draw();
+    }
+    const day = e.target.closest("[data-pick-day]")?.dataset.pickDay;
+    if (day) {
+      field.value = fullDate(day);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      closeCalendar();
+      field.focus();
+    }
+  });
+  pop.addEventListener("change", (e) => {
+    e.stopPropagation();
+    month = `${pop.querySelector(".mc-year").value}-${pad(Number(pop.querySelector(".mc-month").value) + 1)}`;
+    draw();
+  });
+  draw();
 }
 document.addEventListener("click", (e) => {
-  const field = e.target.closest(".date-field .field");
-  if (!field) return;
-  const calendar = field.parentElement.querySelector(".date-picker");
-  calendar.value = parseDay8(field.value) || "";
-  try { calendar.showPicker(); } catch { /* the date can still be typed */ }
+  const field = e.target.closest(".date-field > .field");
+  if (field) {
+    if (!field.parentElement.querySelector(".mini-cal")) openCalendar(field);
+    return;
+  }
+  if (!e.target.closest(".mini-cal")) closeCalendar();
 });
-document.addEventListener("change", (e) => {
-  if (!e.target.matches(".date-picker")) return;
-  const field = e.target.parentElement.querySelector(".field");
-  field.value = e.target.value ? fullDate(e.target.value) : "";
-  field.dispatchEvent(new Event("input", { bubbles: true }));
-});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && document.querySelector(".mini-cal")) {
+    e.preventDefault();
+    closeCalendar();
+  }
+}, true);
+dialog.addEventListener("close", closeCalendar);
 
 function partRow(p, i) {
   return `<div class="part-row" data-task-id="${esc(p.task_id ?? "")}">

@@ -86,7 +86,12 @@ export function dueLabel(iso, todayIso) {
   if (week === 0) return days > 0 ? weekday : `Last ${weekday}`;
   if (week === 1) return `Next ${weekday}`;
   if (week === -1) return `Last ${weekday}`;
-  return date.toLocaleString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  return longDate(iso);
+}
+
+export function longDate(iso) {
+  // "January 12, 2027".
+  return parseDay(iso).toLocaleString("en-US", { month: "long", day: "numeric", year: "numeric" });
 }
 
 export function taskGroups(tasks, todayIso, rankOf) {
