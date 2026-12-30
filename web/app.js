@@ -215,6 +215,8 @@ function navigate(page) {
   setMenuOpen(false);
   ui.page = page;
   if (page === "Calendar") ui.span = "Month";
+  // Tasks always opens on To do.
+  if (page === "Tasks") ui.taskView = "To do";
   sessionStorage.setItem("page", page);
   render();
   if (menuWasOpen) menuToggle.focus();
@@ -458,7 +460,11 @@ function openPicker(box) {
       // In a pop-up the page cannot scroll, so a list that does not fit opens towards the larger space,
       // and a list too long for that space is laid out in two columns.
       const inPopup = Boolean(other.closest("dialog"));
-      if (inPopup && list.offsetHeight + 16 > Math.max(above, below)) list.classList.add("cols");
+      list.style.gridTemplateRows = "";
+      if (inPopup && list.offsetHeight + 16 > Math.max(above, below)) {
+        list.classList.add("cols");
+        list.style.gridTemplateRows = `repeat(${Math.ceil(list.querySelectorAll(".picker-option").length / 2)}, auto)`;
+      }
       if (list.offsetHeight + 16 > below && above > below && (inPopup || list.offsetHeight + 16 <= above)) list.classList.add("up");
       // On the page, a list that fits neither way scrolls the page just enough to show it.
       else if (list.offsetHeight + 16 > below && !inPopup) list.scrollIntoView({ block: "nearest" });
@@ -977,9 +983,16 @@ function openCalendar(field) {
         }).join("")}</div>
       <div class="mc-foot"><button type="button" class="mc-today" data-pick-day="${today()}">Today</button></div>`;
     // Opens upwards when there is more room above than below.
-    pop.classList.remove("up");
+    pop.classList.remove("up", "flip-x");
+    pop.style.marginTop = pop.style.marginBottom = "";
     const box = field.getBoundingClientRect();
     if (box.bottom + pop.offsetHeight + 12 > innerHeight && box.top > innerHeight - box.bottom) pop.classList.add("up");
+    // Never cut off: nudged back inside the window if it still sticks out.
+    const r = pop.getBoundingClientRect();
+    const up = pop.classList.contains("up");
+    if (r.bottom > innerHeight - 8) pop.style[up ? "marginBottom" : "marginTop"] = `${(up ? 1 : -1) * (r.bottom - innerHeight + 8)}px`;
+    if (r.top < 8) pop.style[up ? "marginBottom" : "marginTop"] = `${(up ? -1 : 1) * (8 - r.top)}px`;
+    if (r.right > innerWidth - 8) pop.classList.add("flip-x");
   };
   pop.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -1263,8 +1276,14 @@ function editPlan(plan, when, occurrenceDay) {
 
 function categoryRank(id) {
   // Priority on the same due date follows the order of the Categories list (drag to change it).
-  const index = data().categories.findIndex((c) => c.id === id);
-  return index < 0 ? 999 : index;
+  // A subcategory ranks with its main category, and a category ranks where its name first appears,
+  // so a second category with the same name never drops a task to the bottom.
+  const items = data().categories;
+  const item = items.find((c) => c.id === id);
+  if (!item) return 1e9;
+  const main = items.find((c) => c.id === item.parent) ?? item;
+  const named = items.findIndex((c) => !c.parent && c.name.trim().toLowerCase() === main.name.trim().toLowerCase());
+  return (named < 0 ? items.indexOf(main) : named) * 1000 + (item === main ? 0 : 1 + items.indexOf(item));
 }
 
 function dueText(iso) {

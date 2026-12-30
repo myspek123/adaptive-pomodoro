@@ -515,6 +515,20 @@ check(await run(`(() => { const names = [...document.querySelectorAll("#task-lis
   return names.indexOf("Paper 2") < names.indexOf("Worksheet") && !names.includes("Lab Report"); })()`),
   "on the same due date the Summative comes before the Homework, and done tasks are hidden");
 await shot("11-tasks");
+await run(`(() => { const cats = pomodoro.timer.data.categories; const first = cats.find((c) => !c.parent);
+  const last = [...cats].reverse().find((c) => !c.parent && c.name !== first.name);
+  const twin = { id: "twin", name: first.name, color: first.color }; cats.push(twin);
+  const due = pomodoro.timer.data.tasks.find((t) => t.name === "Bibliography").due;
+  pomodoro.timer.data.tasks.push({ id: "o1", name: "Zz ranked high", category: "twin", subject: "", due, notes: "", done: false },
+    { id: "o2", name: "Aa ranked low", category: last.id, subject: "", due, notes: "", done: false });
+  pomodoro.render(); })()`);
+check(await run(`(() => { const n = [...document.querySelectorAll("#task-list .task-name")].map((x) => x.textContent);
+  return n.indexOf("Zz ranked high") < n.indexOf("Aa ranked low"); })()`),
+  "on the same day a higher category comes first, even when its name appears twice in the list");
+await run(`(() => { const d = pomodoro.timer.data; d.tasks = d.tasks.filter((t) => !["o1", "o2"].includes(t.id));
+  d.categories = d.categories.filter((c) => c.id !== "twin"); pomodoro.timer.save(); pomodoro.render(); })()`);
+await run(`document.querySelector('[data-task-view="Done"]').click(); document.querySelector('[data-page="Timer"]').click(); document.querySelector('[data-page="Tasks"]').click();`);
+check(await run(`document.querySelector('[data-task-view="To do"]').getAttribute("aria-pressed") === "true"`), "going back to Tasks always opens To do");
 await run(`document.querySelector('[data-task-view="Done"]').click()`);
 check(await run(`[...document.querySelectorAll("#task-list .task-name")].map((n) => n.textContent).join(",")`) === "Lab Report", "Done shows finished tasks");
 await run(`document.querySelector('[data-task-view="To do"]').click();
@@ -638,6 +652,9 @@ check(await run(`(() => { const cal = document.querySelector(".mini-cal"); if (!
   return bg(".mc-day.weekend") !== bg(".mc-day:not(.weekend)") && bg(".mc-dow") !== bg(".mc-day:not(.weekend)")
     && cal.querySelectorAll(".mc-dow").length === 7 && r.bottom <= innerHeight && r.top >= 0; })()`),
   "clicking the due date opens the small calendar, with weekends and the day names shaded");
+check(await run(`(() => { const w = (sel) => Math.round(document.querySelector(".mini-cal " + sel).getBoundingClientRect().width);
+  return w(".mc-day:not(.weekend)") === w(".mc-day.weekend") && w(".mc-dow:not(.weekend)") === w(".mc-dow.weekend"); })()`),
+  "every column of the small calendar is the same width");
 await sleep(400);
 await shot("16-calendar");
 await run(`{ const m = document.querySelector(".mc-month").value; document.querySelector('.mini-cal [data-mc-move="1"]').click(); window.__moved = document.querySelector(".mc-month").value !== m; }`);
@@ -688,6 +705,17 @@ await run(`document.querySelector("#category .picker-button").scrollIntoView({ b
 check(await run(`(() => { const r = document.querySelector("#category .picker-list").getBoundingClientRect(); return r.bottom <= innerHeight && r.top >= 0; })()`),
   "a dropdown near the bottom stays fully on screen");
 await run(`document.body.click()`);
+check(await run(`getComputedStyle(document.documentElement).scrollbarGutter === "stable"`), "opening a pop-up does not shift the page sideways");
+await run(`document.querySelector('[data-page="Calendar"]').click(); document.querySelector("[data-plan]").click();
+  document.querySelector("#plan-category .picker-button").click();`);
+check(await run(`(() => { const list = document.querySelector("#plan-category .picker-list"); const o = [...list.querySelectorAll(".picker-option")];
+  const r = list.getBoundingClientRect(); const fits = r.top >= 0 && r.bottom <= innerHeight;
+  if (!list.classList.contains("cols")) return fits;
+  const half = Math.ceil(o.length / 2), x = (i) => Math.round(o[i].getBoundingClientRect().left);
+  return fits && x(0) === x(half - 1) && x(half) > x(0) && o[1].getBoundingClientRect().top > o[0].getBoundingClientRect().top; })()`),
+  "a long dropdown in a pop-up fits, with the first half in column 1 and the rest in column 2");
+await shot("17-two-columns");
+await run(`document.querySelector('dialog button[value="cancel"]').click()`);
 
 // Phone width.
 await send("Emulation.setDeviceMetricsOverride", { width: 412, height: 915, deviceScaleFactor: 1, mobile: true });

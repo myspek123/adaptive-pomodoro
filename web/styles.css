@@ -496,3 +496,13 @@ details[open]::details-content { block-size: auto; }
 .mc-dow:not(.weekend) { margin-bottom: 2px; }
 .mc-day:not(.weekend) { margin-block: 1px; }
 .mc-grid > .mc-day.weekend { height: auto; min-height: 36px; align-self: stretch; }
+/* Two-column lists fill the first column top to bottom, then the second. */
+.picker-list.cols { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: minmax(max-content, 1fr); column-gap: 0; }
+.picker-list.cols .picker-option { padding-right: 14px; }
+/* Small calendar: every day column is the same width. */
+.mc-grid > .mc-day, .mc-grid > .mc-day.weekend { margin: 0; height: 36px; min-height: 0; border-radius: 0; }
+.mc-grid > .mc-day:not(.weekend) { border-radius: 6px; }
+.mc-dow:not(.weekend) { margin-bottom: 0; }
+.mini-cal.flip-x { left: auto; right: 0; }
+/* The page keeps its scroll bar space while a pop-up is open, so nothing shifts sideways. */
+html { scrollbar-gutter: stable; }
