@@ -509,3 +509,14 @@ html { scrollbar-gutter: stable; }
 /* The scroll bar uses the theme colors, and while a pop-up is open its strip darkens with the page. */
 html { scrollbar-color: color-mix(in srgb, var(--ink) 30%, var(--bg)) var(--bg); }
 html.modal-open { background: color-mix(in srgb, #000 55%, var(--bg)); scrollbar-color: transparent color-mix(in srgb, #000 55%, var(--bg)); }
+/* Timer suggestions: subtasks sit indented under their task. */
+.suggest-item.sub .sg-name { padding-left: 22px; font-weight: 500; }
+.suggest-item.sub .sg-name::before { content: ""; display: inline-block; width: 10px; height: 10px; margin: 0 8px 2px -16px;
+  border-left: 2px solid var(--muted); border-bottom: 2px solid var(--muted); border-radius: 0 0 0 3px; }
+/* Month, Activities: a combined subject with its levels under it. */
+.activity-family .family-chevron { width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+  transform: rotate(-45deg); transition: transform .25s ease; flex-shrink: 0; margin-left: 2px; }
+.activity-family[aria-expanded="true"] .family-chevron { transform: rotate(45deg); }
+.activity-members { margin-left: 30px; overflow: clip; }
+.activity-members:not([hidden]) { animation: unfold .3s ease; }
+.activity-members.closing { animation: fold .28s ease forwards; }

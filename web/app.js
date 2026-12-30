@@ -259,7 +259,8 @@ function command(action, details) {
   if (ui.page === "Timer") timerView();
   if (action === "END FOCUS") {
     const last = data().sessions.at(-1);
-    const linked = data().tasks.find((t) => t.id === (last?.parts?.at(-1)?.task_id ?? last?.task_id) && !t.done);
+    const ref = taskRef(last?.parts?.at(-1)?.task_id ?? last?.task_id);
+    const linked = ref && !ref.item.done ? ref : null;
     // Any short or long break time left, even when a long break emptied the short one, asks whether to keep it.
     const next = () => { if (timer.earnedSeconds("short") >= 60 || timer.earnedSeconds("long") >= 60) askAboutBreakTime(); };
     if (linked) askTaskDone(linked, next);
@@ -293,8 +294,20 @@ function askToContinue() {
   if (!dialog.open) dialog.showModal();
 }
 
-function askTaskDone(task, then) {
-  dialog.innerHTML = `<form method="dialog"><h2>Is it done?</h2><p>${taskLine(task)}</p>
+function taskRef(id) {
+  // A linked task id is a task's id, or "task id:subtask id" for a subtask.
+  if (!id) return null;
+  const [taskId, subId] = String(id).split(":");
+  const task = data().tasks.find((t) => t.id === taskId);
+  if (!task) return null;
+  if (!subId) return { item: task, view: task };
+  const sub = task.subtasks?.find((x) => x.id === subId);
+  return sub ? { item: sub, view: { ...subView(task, sub), id } } : null;
+}
+
+function askTaskDone(ref, then) {
+  const task = ref.item;
+  dialog.innerHTML = `<form method="dialog"><h2>Is it done?</h2><p>${taskLine(ref.view)}</p>
     <div class="row"><button class="btn" value="no">Not yet</button><span class="spacer"></span>
       <button class="btn primary" value="yes">Mark as done</button></div></form>`;
   dialog.querySelector("form").addEventListener("submit", (event) => {
@@ -477,28 +490,38 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") openPicker
 
 function suggestTasks(input, list, subjectOf, onPick, onType) {
   // Under a name field: the most urgent open tasks, for the chosen subject, matching what is typed.
+  // A name already in the field does not filter the list; typing does.
+  let typing = false;
   const show = () => {
     const chosen = subjectOf();
-    const typed = input.value.trim().toLowerCase();
-    const open = sortTasks(data().tasks.filter((t) => !t.done && (!chosen || t.subject === chosen)
-      && (!typed || t.name.toLowerCase().includes(typed))), categoryRank).slice(0, 6);
+    const typed = typing ? input.value.trim().toLowerCase() : "";
+    const fits = (t) => !t.done && (!chosen || t.subject === chosen);
+    const named = (t) => !typed || t.name.toLowerCase().includes(typed);
+    // Each task is followed by its open subtasks, indented; a task also shows when only a subtask matches.
+    const open = [];
+    for (const t of sortTasks(data().tasks.filter((x) => !x.done), categoryRank)) {
+      if (open.filter((x) => !x.sub).length >= 6) break;
+      const subs = sortTasks((t.subtasks ?? []).map((x) => ({ ...subView(t, x), id: `${t.id}:${x.id}`, sub: true }))
+        .filter((x) => fits(x) && (named(x) || named(t))), categoryRank);
+      if ((fits(t) && named(t)) || subs.length) open.push(t, ...subs);
+    }
     list.style.setProperty("--c-subject", `${measureWidth(data().subjects.map((s) => itemLabel("subjects", s.id)), 26)}px`);
     list.style.setProperty("--c-type", `${measureWidth(data().categories.map((c) => c.name), 26)}px`);
     list.innerHTML = open.map((t) => {
       const subject = data().subjects.find((x) => x.id === t.subject);
       const category = data().categories.find((x) => x.id === t.category);
-      return `<button type="button" class="suggest-item" data-task="${esc(t.id)}">
+      return `<button type="button" class="suggest-item ${t.sub ? "sub" : ""}" data-task="${esc(t.id)}">
         <span class="sg-subject">${subject ? tag(subject, "subjects") : ""}</span><span class="sg-name">${esc(t.name)}</span>
         <span class="sg-type">${category ? tag(category) : ""}</span></button>`;
     }).join("");
     list.hidden = !open.length;
   };
   input.addEventListener("focus", show);
-  input.addEventListener("input", () => { onType(input.value); show(); });
+  input.addEventListener("input", () => { typing = true; onType(input.value); show(); });
   input.addEventListener("blur", () => setTimeout(() => { list.hidden = true; }, 150));
   list.addEventListener("mousedown", (e) => e.preventDefault());
   list.addEventListener("click", (e) => {
-    const t = data().tasks.find((x) => x.id === e.target.closest("[data-task]")?.dataset.task);
+    const t = taskRef(e.target.closest("[data-task]")?.dataset.task)?.view;
     if (t) { list.hidden = true; onPick(t); }
   });
 }
@@ -506,7 +529,8 @@ function suggestTasks(input, list, subjectOf, onPick, onType) {
 function openSwitch() {
   // SWITCH TASK: name the next task; the clock and the break time carry on.
   const s = timer.state;
-  const previous = data().tasks.find((t) => t.id === s.details?.task_id && !t.done);
+  const previousRef = taskRef(s.details?.task_id);
+  const previous = previousRef && !previousRef.item.done ? previousRef.item : null;
   dialog.innerHTML = `<form method="dialog">
     <div class="row"><h2>Switch task</h2><span class="spacer"></span>
       <button class="btn icon" value="cancel" title="Close" aria-label="Close">✕</button></div>
@@ -521,11 +545,7 @@ function openSwitch() {
   const form = dialog.querySelector("form");
   bindPickers(form);
   let taskId = "";
-  const set = (box, value) => {
-    box.dataset.value = value;
-    const item = data()[box.dataset.kind].find((i) => i.id === value);
-    box.querySelector(".picker-value").innerHTML = item ? tag(item, "short" in box.dataset ? null : box.dataset.kind) : "";
-  };
+  const set = setPicker;
   const input = form.querySelector("#sw-task");
   suggestTasks(input, form.querySelector("#sw-suggest"), () => form.querySelector("#sw-subject").dataset.value, (t) => {
     input.value = t.name;
@@ -693,8 +713,8 @@ function showSubjectSessions(card, first, last) {
   const open = card.nextElementSibling?.classList.contains("subject-sessions");
   card.parentElement.querySelectorAll(".subject-sessions").forEach(foldAway);
   if (open) return;
-  const subject = card.dataset.activity;
-  const counts = (row) => (partsOf(row).length ? partsOf(row).some((p) => (p.subject ?? "") === subject) : (row.subject ?? "") === subject);
+  const subjects = new Set(card.dataset.activity.split(","));
+  const counts = (row) => (partsOf(row).length ? partsOf(row).some((p) => subjects.has(p.subject ?? "")) : subjects.has(row.subject ?? ""));
   const rows = liveSessions().filter((r) => localDay(r.start) >= first && localDay(r.start) <= last && counts(r));
   card.insertAdjacentHTML("afterend", `<div class="subject-sessions">${dayGroups(groupedHistory(rows).flatMap(([, days]) => days))}</div>`);
   bindSessionList(card.nextElementSibling);
@@ -768,7 +788,9 @@ function formDialog(title, fields, onSave, onDelete, extra) {
         <button type="button" class="btn" data-add-part>+ Add task</button></div>` : options?.breaks ? `
       <label>${esc(label)}</label><div class="break-list" id="f-breaks">${value.map(breakRow).join("")}
         <button type="button" class="btn" data-add-break>+ Add break</button></div>` : options?.date ? `
-      <label for="f-${key}">${esc(label)}</label>${dateField(`f-${key}`, key, value)}` : options?.picker ? `
+      <label for="f-${key}">${esc(label)}</label>${dateField(`f-${key}`, key, value)}` : options?.suggest ? `
+      <label for="f-${key}">${esc(label)}</label><div class="suggest-box"><input class="field" id="f-${key}" name="${key}" value="${esc(value)}" autocomplete="off">
+        <div class="suggest-list" id="f-${key}-suggest" hidden></div></div>` : options?.picker ? `
       <label id="f-${key}-label">${esc(label)}</label>${picker(options.picker, key, value, "f-")}` : `
       <label for="f-${key}">${esc(label)}</label>
       ${options ? `<select class="field" id="f-${key}" name="${key}">${options}</select>`
@@ -901,12 +923,32 @@ function insideSpan(breaks, start, end) {
   return breaks.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, end) - Math.max(a, start)), 0);
 }
 
+function setPicker(box, value) {
+  box.dataset.value = value;
+  const item = data()[box.dataset.kind].find((i) => i.id === value);
+  box.querySelector(".picker-value").innerHTML = item ? tag(item, "short" in box.dataset ? null : box.dataset.kind) : "";
+}
+
+function taskSuggestions(link) {
+  // The Task field of a work block suggests tasks and subtasks like "What are you working on?".
+  const form = dialog.querySelector("form");
+  const input = form.querySelector("#f-task");
+  if (!input) return;
+  suggestTasks(input, form.querySelector("#f-task-suggest"), () => form.querySelector("#f-subject")?.dataset.value, (t) => {
+    input.value = t.name;
+    Object.assign(link, { name: t.name, id: t.id });
+    setPicker(form.querySelector("#f-subject"), t.subject);
+    setPicker(form.querySelector("#f-category"), t.category);
+  }, () => {});
+}
+
 function editLive() {
   // The block running now: name, subject, category and its breaks.
   const s = timer.state;
   const details = s.details ?? {};
+  const link = { name: details.task ?? "", id: details.task_id ?? "" };
   formDialog("Edit current work block", [
-    ["task", "Task", details.task ?? ""],
+    ["task", "Task", details.task ?? "", { suggest: true }],
     ["subject", "Subject", details.subject ?? "", { picker: "subjects" }],
     ["category", "Category", details.category ?? "", { picker: "categories" }],
     ["breaks", "Breaks", s.breaks ?? [], { breaks: true }],
@@ -918,9 +960,10 @@ function editLive() {
     // Time taken off a break becomes work, and the other way round.
     s.accrued = Math.max(0, s.accrued + insideSpan(s.breaks ?? [], s.start, now) - insideSpan(breaks, s.start, now));
     s.breaks = breaks;
-    timer.setFocusDetails({ task: v.task, subject: v.subject, category: v.category });
+    timer.setFocusDetails({ task: v.task, subject: v.subject, category: v.category, task_id: v.task.trim() === link.name ? link.id : "" });
     return [];
   });
+  taskSuggestions(link);
 }
 
 function stampOn(start, m) {
@@ -1045,9 +1088,10 @@ function partRow(p, i) {
 function editSession(row) {
   const minutes = (s) => String(Math.round(s / 60));
   const mixed = row.parts?.length > 1;
+  const link = { name: row.task ?? "", id: row.task_id ?? "" };
   formDialog("Edit session", [
     ...(mixed ? [["parts", "Tasks", row.parts, { parts: true }]] : [
-      ["task", "Task", row.task],
+      ["task", "Task", row.task, { suggest: true }],
       ["subject", "Subject", row.subject, { picker: "subjects" }],
       ["category", "Category", row.category, { picker: "categories" }]]),
     ["start", "Started", dateTimeText(row.start)],
@@ -1093,7 +1137,8 @@ function editSession(row) {
     // Only time inside the block counts, and a pause overlapping a break is not taken off twice.
     const measured = Math.max(0, end - start - insideSpan(mergeSpans([...pauses, ...breaks]), start, end));
     Object.assign(row, {
-      ...(mixed ? {} : { task: v.task.trim(), subject: v.subject, category: v.category }), start, end, notes: v.notes, pauses, breaks,
+      ...(mixed ? {} : { task: v.task.trim(), subject: v.subject, category: v.category, task_id: v.task.trim() === link.name ? link.id : "" }),
+      start, end, notes: v.notes, pauses, breaks,
       actual: typed ? actual : changedBreaks || changedSpan ? measured : row.actual,
       break_seconds: breaks.reduce((sum, [a, b]) => sum + b - a, 0),
     });
@@ -1111,6 +1156,7 @@ function editSession(row) {
     return [];
   }, () => { data().sessions.splice(data().sessions.indexOf(row), 1); },
   timer.lastSession()?.id === row.id ? { label: "Continue this work", run: askToContinue } : null);
+  taskSuggestions(link);
 }
 
 const WEEKDAYS = ["M", "T", "W", "T", "F", "S", "S"];
@@ -1590,9 +1636,7 @@ function monthView() {
     add(byActivity, sessionTitle(row), seconds);
   }
   const subjectRow = (id) => data().subjects.find((s) => s.id === id) ?? { name: "Deleted subject", color: currentLook().muted };
-  const group = (title, map, item) => map.size ? `${title ? `<h3 class="history-day">${title}</h3>` : ""}${[...map].sort((a, b) => b[1] - a[1]).map(([key, seconds]) =>
-    `<div class="card editable" data-activity="${esc(key)}" title="Double-click to see each time"><div class="grow">${item(key)}</div><b>${focusText(seconds)}</b></div>`).join("")}` : "";
-  const history = group("", bySubject, (id) => id ? tag(subjectRow(id)) : '<span class="muted">No subject</span>');
+  const history = activityRows(bySubject, subjectRow);
   document.getElementById("cal-body").innerHTML = `<div class="month">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => `<div class="head">${w}</div>`).join("")}${tiles}</div>
     <h2>Activities</h2>
     ${history || '<p class="muted">No work time this month.</p>'}
@@ -1611,6 +1655,47 @@ function monthView() {
     const activity = e.target.closest("[data-activity]");
     if (activity && !e.target.closest(".subject-sessions")) showSubjectSessions(activity, first, last);
   });
+  document.getElementById("cal-body").addEventListener("click", (e) => {
+    // One click on a combined subject shows or hides its levels (History - HL, History - SL).
+    const family = e.target.closest("[data-family]");
+    if (!family || e.detail > 1 || e.target.closest(".subject-sessions")) return;
+    const members = family.parentElement.querySelector(`[data-members="${family.dataset.family}"]`);
+    const open = family.getAttribute("aria-expanded") !== "true";
+    family.setAttribute("aria-expanded", String(open));
+    if (open) { members.classList.remove("closing"); members.hidden = false; }
+    else { members.classList.add("closing"); setTimeout(() => { if (family.getAttribute("aria-expanded") !== "true") members.hidden = true; }, 280); }
+  });
+}
+
+const LEVEL = /\s*[-–:]?\s*\b(HL|SL)(\s*\/\s*(HL|SL))?\s*$/i;
+
+function activityRows(bySubject, subjectRow) {
+  // Month, Activities: a subject split into levels (as subgroups, or named "History - HL" and "History - SL")
+  // shows as one combined subject; one click shows each level's time.
+  const families = new Map();
+  for (const [id, seconds] of bySubject) {
+    const subject = id ? subjectRow(id) : null;
+    const parent = subject?.parent ? data().subjects.find((x) => x.id === subject.parent) : null;
+    const base = id ? (parent ? parent.name : subject.name.replace(LEVEL, "")).trim() || subject.name : "";
+    const key = base.toLowerCase();
+    const family = families.get(key) ?? { base, members: [], total: 0 };
+    family.members.push([id, seconds]);
+    family.total += seconds;
+    families.set(key, family);
+  }
+  const row = (id, seconds, extra = "") => `<div class="card editable" data-activity="${esc(id)}" ${extra}>
+    <div class="grow">${id ? tag(subjectRow(id), "subjects") : '<span class="muted">No subject</span>'}</div><b>${focusText(seconds)}</b></div>`;
+  return [...families.values()].sort((a, b) => b.total - a.total).map(({ base, members, total }, n) => {
+    const only = members.length === 1 && (!members[0][0] || itemLabel("subjects", members[0][0]) === base);
+    if (only) return row(members[0][0], members[0][1], 'title="Double-click to see each time"');
+    const named = data().subjects.find((x) => !x.parent && x.name.trim().toLowerCase() === base.toLowerCase());
+    const color = named?.color ?? subjectRow(members[0][0]).color;
+    return `<div class="card editable activity-family" data-family="f${n}" data-activity="${esc(members.map(([id]) => id).join(","))}" aria-expanded="false"
+        title="Click to see each level. Double-click to see each time"><span class="family-chevron" aria-hidden="true"></span>
+        <div class="grow"><span class="tag" style="--pill:${esc(color)}">${esc(base)}</span></div><b>${focusText(total)}</b></div>
+      <div class="activity-members" data-members="f${n}" hidden>${members.sort((a, b) => b[1] - a[1]).map(([id, seconds]) =>
+        row(id, seconds, 'title="Double-click to see each time"')).join("")}</div>`;
+  }).join("");
 }
 
 function planCard(plan) {

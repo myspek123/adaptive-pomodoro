@@ -621,6 +621,61 @@ check(await run(`!document.querySelector(".month .due-chip")`), "Work view hides
 await run(`document.querySelector('[data-cal-view="Both"]').click()`);
 await shot("12-month-deadlines");
 
+// Subtasks in "What are you working on?", task suggestions when editing a session, combined subjects in Activities.
+await run(`(() => { const d = pomodoro.timer.data; const t = d.tasks.find((x) => x.name === "Bibliography");
+  t.subtasks = [...(t.subtasks ?? []), { id: "s2", name: "Outline", done: false }];
+  const sl = d.subjects.find((x) => x.name === "History - SL");
+  d.subjects.push({ id: "hl", name: "History - HL", color: sl.color });
+  const at = (h) => { const x = new Date(); x.setHours(h, 0, 0, 0); return x.getTime() / 1000; };
+  d.sessions.push({ id: "hl-1", start: at(6), end: at(6) + 1800, actual: 1800, planned: 0, break_seconds: 0, pauses: [], breaks: [], status: "ended",
+    task: "Sources", subject: "hl", category: "", notes: "" });
+  pomodoro.timer.save(); document.querySelector('[data-page="Timer"]').click(); })()`);
+await run(`document.querySelector("#task").dispatchEvent(new Event("focus"))`);
+check(await run(`(() => { const items = [...document.querySelectorAll("#suggest .suggest-item")];
+  const sub = items.find((b) => b.classList.contains("sub") && b.textContent.includes("Outline"));
+  const parent = items[items.indexOf(sub) - 1];
+  return sub && (parent.textContent.includes("Bibliography") || parent.classList.contains("sub"))
+    && parseFloat(getComputedStyle(sub.querySelector(".sg-name")).paddingLeft) >= 16; })()`),
+  "What are you working on? lists subtasks indented under their task");
+await shot("18-suggest-subtasks");
+await run(`[...document.querySelectorAll("#suggest .suggest-item.sub")].find((b) => b.textContent.includes("Outline")).click()`);
+check(await run(`document.querySelector("#task").value === "Outline" && pomodoro.timer.focusDraft.task_id.endsWith(":s2")`), "a subtask can be picked as the work");
+await run(`document.querySelector('[data-action="START FOCUS"]').click()`);
+await sleep(300);
+await run(`document.querySelector('[data-action="END FOCUS"]').click()`);
+await sleep(200);
+check(await run(`document.querySelector("dialog h2").textContent === "Is it done?" && document.querySelector("dialog").textContent.includes("Outline")`),
+  "END WORK on a subtask asks whether that subtask is done");
+await run(`document.querySelector('dialog button[value="yes"]').click()`);
+await sleep(200);
+check(await run(`pomodoro.timer.data.tasks.find((x) => x.name === "Bibliography").subtasks.find((x) => x.id === "s2").done === true`), "Mark as done ticks the subtask");
+await run(`if (document.querySelector("dialog").open) document.querySelector('dialog button[value="clear"]').click()`);
+await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="History"]').click();
+  document.querySelector('#list [data-edit="hl-1"] .muted').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));`);
+check(await run(`(() => { const i = document.querySelector("#f-task"); i.dispatchEvent(new Event("focus"));
+  return document.querySelector("#f-task-suggest").hidden; })()`), "the session editor's suggestions follow its subject (History - HL has no open tasks)");
+await run(`document.querySelector("#f-subject .picker-button").click(); document.querySelector('#f-subject [aria-selected="true"]').click();
+  document.querySelector("#f-task").dispatchEvent(new Event("focus"))`);
+check(await run(`!document.querySelector("#f-task-suggest").hidden && document.querySelectorAll("#f-task-suggest .suggest-item").length >= 1`),
+  "editing a session suggests tasks the same way as What are you working on?");
+await run(`document.querySelector("#f-task-suggest .suggest-item").click()`);
+check(await run(`document.querySelector("#f-task").value !== "Sources" && document.querySelector("#f-subject .picker-button .tag") !== null`),
+  "picking a suggestion in the session editor fills in the task and its subject");
+await run(`document.querySelector('dialog button[value="cancel"]').click(); document.querySelector('[data-page="Calendar"]').click();
+  document.querySelector('[data-span="Month"]').click();`);
+check(await run(`(() => { const fam = [...document.querySelectorAll("[data-family]")].find((f) => f.querySelector(".tag").textContent === "History");
+  if (!fam) return false; const members = document.querySelector('[data-members="' + fam.dataset.family + '"]');
+  return members.hidden && members.querySelectorAll("[data-activity]").length === 2; })()`),
+  "Activities combines History - HL and History - SL into one History row");
+await run(`[...document.querySelectorAll("[data-family]")].find((f) => f.querySelector(".tag").textContent === "History").querySelector(".grow").click()`);
+await sleep(400);
+check(await run(`(() => { const fam = [...document.querySelectorAll("[data-family]")].find((f) => f.querySelector(".tag").textContent === "History");
+  const members = document.querySelector('[data-members="' + fam.dataset.family + '"]');
+  const names = [...members.querySelectorAll(".tag")].map((t) => t.textContent);
+  return !members.hidden && names.includes("History - HL") && names.includes("History - SL"); })()`),
+  "one click on History shows the History - HL time and the History - SL time");
+await shot("19-activities-levels");
+
 // Calendar layout, full weeks, notices, subtasks and repeated category names.
 await run(`document.querySelector('[data-page="Calendar"]').click(); document.querySelector('[data-span="Month"]').click()`);
 check(await run(`document.querySelector(".calendar-period [data-span]") !== null && document.querySelector(".calendar-options [data-cal-view]") !== null`),
