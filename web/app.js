@@ -630,14 +630,24 @@ document.addEventListener("visibilitychange", () => {
 // ---------- history ----------
 
 function historyView(target) {
-  // Grouped by month (the latest open, older ones folded) and by day, each with its work time.
+  // Grouped by month (the latest open, older ones folded), then by week and day, each with its work time.
   const months = groupedHistory(liveSessions());
   target.innerHTML = `<h2>History</h2>${months.length ? "" : '<p class="muted">No work sessions yet.</p>'}
     <div id="list">${months.map(([month, days], i) => `<details class="history-month" ${i === 0 ? "open" : ""}>
       <summary><span>${parseDay(`${month}-01`).toLocaleString("en-GB", { month: "long", year: "numeric" })}</span>
         <b>${focusText(days.reduce((sum, [, rows]) => sum + workOf(rows), 0))}</b></summary>
-      ${dayGroups(days)}</details>`).join("")}</div>`;
+      ${weekGroups(days)}</details>`).join("")}</div>`;
   bindSessionList(target.querySelector("#list"));
+}
+
+function weekGroups(days) {
+  // Inside a month: one folded row per week (Monday to Sunday) with its work time; click it to see the days.
+  const weeks = new Map();
+  for (const [day, rows] of days) weeks.set(weekStart(day), [...(weeks.get(weekStart(day)) ?? []), [day, rows]]);
+  return [...weeks].map(([monday, list]) => `<details class="history-week">
+    <summary><span>${fullDate(monday)} – ${fullDate(addDays(monday, 6))}</span>
+      <b>${focusText(list.reduce((sum, [, rows]) => sum + workOf(rows), 0))}</b></summary>
+    ${dayGroups(list)}</details>`).join("");
 }
 
 function workOf(rows) {

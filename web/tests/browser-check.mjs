@@ -242,6 +242,15 @@ check(await run(`(() => { const months = document.querySelectorAll("#list .histo
   return months.length >= 1 && first.open && /\\d+ min|\\dh/.test(first.querySelector("summary").textContent)
     && /^[A-Z][a-z]+day \\d{2}\\/\\d{2}\\/\\d{4}/.test(first.querySelector(".history-day").textContent.trim())
     && first.querySelectorAll(".history-day").length >= 3; })()`), "Settings History is grouped by month and day, each with its work time");
+check(await run(`(() => { const week = document.querySelector("#list .history-month[open] .history-week");
+  return week && !week.open && /^\\d{2}\\/\\d{2}\\/\\d{4} – \\d{2}\\/\\d{2}\\/\\d{4}/.test(week.querySelector("summary").textContent.trim())
+    && !week.querySelector(".history-day").checkVisibility()
+    && week.getBoundingClientRect().left > week.closest(".history-month").getBoundingClientRect().left + 20; })()`),
+  "each month lists its weeks, Monday to Sunday, as folded indented rows");
+await shot("13a-history-weeks");
+await run(`document.querySelector("#list .history-month[open] .history-week summary").click()`);
+check(await run(`(() => { const week = document.querySelector("#list .history-month[open] .history-week");
+  return week.open && week.querySelector(".card").checkVisibility(); })()`), "clicking a week shows its history");
 await shot("13-history");
 check(await run(`[...document.querySelectorAll("#list .title")].some((t) => t.textContent === "Physics - Homework - Chemistry")`),
   "History titles read Subject - Category - Task, and renaming a subject updates them");

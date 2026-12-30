@@ -416,3 +416,9 @@ dialog:has(.sub-list) { width: min(1000px, 96vw); }
   .sub-row { grid-template-columns: 24px minmax(0, 1fr) 42px; }
   .sub-row .picker, .sub-row .date-field { grid-column: 2 / 4; }
 }
+/* History weeks: indented folded rows under their month. */
+.history-week { margin: 0 0 6px 30px; }
+.history-week > summary { display: flex; justify-content: space-between; align-items: center; cursor: pointer; padding: 9px 16px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius, 8px); font-size: 15px; font-weight: 600; }
+.history-week[open] > summary { margin-bottom: 4px; }
+.history-week .history-day { display: flex; justify-content: space-between; padding: 0 16px; }
