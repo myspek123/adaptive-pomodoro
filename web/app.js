@@ -1676,7 +1676,7 @@ function activityRows(bySubject, subjectRow) {
   for (const [id, seconds] of bySubject) {
     const subject = id ? subjectRow(id) : null;
     const parent = subject?.parent ? data().subjects.find((x) => x.id === subject.parent) : null;
-    const base = id ? (parent ? parent.name : subject.name.replace(LEVEL, "")).trim() || subject.name : "";
+    const base = id ? (parent ?? subject).name.replace(LEVEL, "").trim() || subject.name : "";
     const key = base.toLowerCase();
     const family = families.get(key) ?? { base, members: [], total: 0 };
     family.members.push([id, seconds]);

@@ -174,13 +174,9 @@ export class Timer {
   endBreak(at) {
     // Focus picks up again from the moment the break ends.
     const s = this.state;
-    let used = Math.max(0, at - s.brk.start);
+    const used = Math.max(0, at - s.brk.start);
     const overtime = at - s.brk.deadline;
-    // A break ended within a minute is a misclick and counts as work, unless it already ran out.
-    if (used < 60 && overtime < 0) {
-      s.accrued += used;
-      used = 0;
-    }
+    // Every break, however short, is a break: the work clock stood still for all of it.
     const pool = s.brk.kind === "short" ? "credit" : "long_credit";
     // The work clock stood still during the break. After overtime the balance is exactly the
     // overtime below zero, whatever it was before; more work earns it back.

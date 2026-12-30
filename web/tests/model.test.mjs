@@ -34,11 +34,11 @@ test("stopwatch earns breaks and spends only the time used", () => {
   env.advance(1);
   env.timer.command("END BREAK");
   assert.deepEqual([env.timer.state.phase, env.timer.state.kind], ["running", "focus"]);
-  // A one-second break is a misclick: nothing is spent and the second counts as work.
-  assert.equal(env.timer.data.credit, 15);
+  // Even a one-second break is a break: it is spent and does not count as work.
+  assert.equal(env.timer.data.credit, 10);
   env.timer.command("END FOCUS");
-  assert.equal(env.timer.data.sessions[0].breaks.length, 0);
-  assert.equal(env.timer.data.sessions[0].actual, 16);
+  assert.equal(env.timer.data.sessions[0].breaks.length, 1);
+  assert.equal(env.timer.data.sessions[0].actual, 15);
 });
 
 test("a break that runs out returns to the same focus; only END FOCUS ends it", () => {
@@ -262,16 +262,44 @@ test("continuing folds in a work block started by mistake", () => {
   assert.equal(env.timer.elapsed(), 780);
 });
 
-test("a break under a minute is not recorded and counts as work", () => {
+test("a short break still stops the work clock, and the balance after it is what showed when it ended", () => {
   const env = setup();
   env.timer.command("START FOCUS");
   env.advance(600);
   env.timer.command("TAKE SHORT BREAK");
   env.advance(30);
+  const shown = env.timer.balanceSeconds("short");
   env.timer.command("END BREAK");
-  assert.equal(env.timer.elapsed(), 630);
+  assert.equal(env.timer.elapsed(), 600);
+  assert.equal(env.timer.balanceSeconds("short"), shown);
+  assert.equal(shown, 120 - 30);
   env.timer.command("END FOCUS");
-  assert.deepEqual(env.timer.data.sessions[0].breaks, []);
+  assert.equal(env.timer.data.sessions[0].breaks.length, 1);
+});
+
+test("after any break, the break time shown when it ends is the break time you go back to work with", () => {
+  // Random work, pauses and breaks of every length, short and long, with and without overtime.
+  let seed = 7;
+  const rand = (a, b) => { seed = (seed * 1103515245 + 12345) % 2147483648; return a + (seed % (b - a)); };
+  for (let run = 0; run < 400; run++) {
+    const env = setup();
+    env.timer.command("START FOCUS");
+    for (let step = 0; step < 6; step++) {
+      env.advance(rand(30, 1800));
+      if (rand(0, 3) === 0) { env.timer.command("PAUSE"); env.advance(rand(5, 600)); env.timer.command("RESUME"); }
+      const kind = rand(0, 2) ? "short" : "long";
+      if (!env.timer.command(`TAKE ${kind.toUpperCase()} BREAK`)) continue;
+      const before = env.timer.balanceSeconds(kind);
+      const planned = env.timer.remaining();
+      const work = env.timer.elapsed();
+      env.advance(rand(1, Math.floor(planned * 2) + 120));
+      const shown = env.timer.balanceSeconds(kind);
+      env.timer.command("END BREAK");
+      assert.ok(Math.abs(env.timer.balanceSeconds(kind) - shown) <= 1, `run ${run}: ${shown} shown, ${env.timer.balanceSeconds(kind)} after`);
+      assert.ok(env.timer.balanceSeconds(kind) <= before, `run ${run}: more break time after the break than before`);
+      assert.equal(env.timer.elapsed(), work);
+    }
+  }
 });
 
 test("the break balance goes negative after overtime", () => {
