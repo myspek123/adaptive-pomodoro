@@ -835,6 +835,15 @@ function readBreaks(list, start, latest, problems) {
   return result.sort((x, y) => x[0] - y[0]);
 }
 
+function mergeSpans(spans) {
+  const merged = [];
+  for (const [a, b] of [...spans].sort((x, y) => x[0] - y[0])) {
+    if (merged.length && a <= merged.at(-1)[1]) merged.at(-1)[1] = Math.max(merged.at(-1)[1], b);
+    else merged.push([a, b]);
+  }
+  return merged;
+}
+
 function insideSpan(breaks, start, end) {
   return breaks.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, end) - Math.max(a, start)), 0);
 }
@@ -903,8 +912,12 @@ function editSession(row) {
     if (end === null) problems.push("Ended: enter DD.MM.YYYY HH:MM.");
     const actual = Number(v.actual) * 60;
     if (!(actual >= 0)) problems.push("Work minutes: enter a number, 0 or more.");
-    const breaks = start === null || end === null ? [] : readBreaks(v.breaks, start, end + 3 * 3600, problems);
-    if (start !== null && end !== null && (end < start || actual > end - start + 60)) {
+    // Breaks left as they were keep their exact seconds; only retyped ones are read again.
+    const breakText = (list) => JSON.stringify(list.map(([a, b]) => [typeof a === "number" ? hhmm(a) : a, typeof b === "number" ? hhmm(b) : b]));
+    const sameBreaks = start === row.start && breakText(v.breaks) === breakText(row.breaks ?? []);
+    const breaks = start === null || end === null ? [] : sameBreaks ? (row.breaks ?? []) : readBreaks(v.breaks, start, end + 3 * 3600, problems);
+    const typed = v.actual !== minutes(row.actual);
+    if (start !== null && end !== null && (end < start || (typed && actual > end - start + 60))) {
       problems.push("The end must be after the start and leave room for the work minutes.");
     }
     let parts = null;
@@ -920,16 +933,17 @@ function editSession(row) {
       }).filter(Boolean).sort((a, b) => a.at - b.at);
     }
     if (problems.length) return problems;
-    const shift = start - row.start;
-    const pauses = row.pauses.map(([a, b]) => [a + shift, b === null ? b : b + shift]);
-    const changedBreaks = JSON.stringify(breaks) !== JSON.stringify(row.breaks ?? []);
+    // Pauses move with the block only when the whole block moves; otherwise they stay at their own times.
+    const shift = start - row.start === end - row.end ? start - row.start : 0;
+    const pauses = row.pauses.map(([a, b]) => [a + shift, (b ?? row.end) + shift]);
+    const changedBreaks = !sameBreaks;
     const changedSpan = start !== row.start || end !== row.end;
     // Moving or deleting a break, or the start or end, recalculates the work minutes unless you typed them.
-    const measured = Math.max(0, end - start - pauses.reduce((sum, [a, b]) => sum + Math.max(0, (b ?? end) - a), 0)
-      - insideSpan(breaks, start, end));
+    // Only time inside the block counts, and a pause overlapping a break is not taken off twice.
+    const measured = Math.max(0, end - start - insideSpan(mergeSpans([...pauses, ...breaks]), start, end));
     Object.assign(row, {
       ...(mixed ? {} : { task: v.task.trim(), subject: v.subject, category: v.category }), start, end, notes: v.notes, pauses, breaks,
-      actual: v.actual !== minutes(row.actual) ? actual : changedBreaks || changedSpan ? measured : row.actual,
+      actual: typed ? actual : changedBreaks || changedSpan ? measured : row.actual,
       break_seconds: breaks.reduce((sum, [a, b]) => sum + b - a, 0),
     });
     if (mixed) {
@@ -1129,20 +1143,27 @@ function taskLine(t) {
   return `${subject ? tag(subject, "subjects") : ""}<b class="task-name">${esc(t.name)}</b>${category ? tag(category, "categories") : ""}`;
 }
 
-function taskRow(t) {
+function subView(task, sub) {
+  // A subtask is a task of its own; a subject, type or due date it never had is the parent's.
+  return { notes: "", ...sub, subject: sub.subject ?? task.subject, category: sub.category ?? task.category, due: sub.due ?? task.due };
+}
+
+function taskCells(t, check) {
   const overdue = !t.done && t.due && t.due < today();
   const subject = data().subjects.find((s) => s.id === t.subject);
   const category = data().categories.find((c) => c.id === t.category);
-  return `<div class="card task-row editable ${t.done ? "done" : ""}" data-task="${esc(t.id)}" title="Double-click to edit">
-    <input type="checkbox" class="switch tc-check" data-done ${t.done ? "checked" : ""} aria-label="Done">
+  return `<input type="checkbox" class="switch tc-check" ${check} ${t.done ? "checked" : ""} aria-label="Done">
     <div class="tc-subject">${subject ? tag(subject, "subjects") : ""}</div>
     <div class="tc-name"><b class="task-name">${esc(t.name)}</b></div>
     <div class="tc-type">${category ? tag(category, "categories") : ""}</div>
     <div class="tc-due task-due ${overdue ? "overdue" : ""}" title="${t.due ? fullDate(t.due) : ""}">${esc(dueLabel(t.due, today()))}</div>
-    <div class="tc-notes muted">${esc(t.notes ?? "")}</div></div>${(t.subtasks ?? []).map((s) =>
-    `<div class="card subtask-row editable ${s.done ? "done" : ""}" data-task="${esc(t.id)}" data-sub="${esc(s.id)}" title="Double-click to edit">
-      <input type="checkbox" class="switch" data-sub-done ${s.done ? "checked" : ""} aria-label="Done">
-      <span class="task-name">${esc(s.name)}</span></div>`).join("")}`;
+    <div class="tc-notes muted">${esc(t.notes ?? "")}</div>`;
+}
+
+function taskRow(t) {
+  return `<div class="card task-row editable ${t.done ? "done" : ""}" data-task="${esc(t.id)}" title="Double-click to edit">${taskCells(t, "data-done")}</div>`
+    + (t.subtasks ?? []).map((s) => `<div class="card task-row subtask-row editable ${s.done ? "done" : ""}" data-task="${esc(t.id)}" data-sub="${esc(s.id)}"
+      title="Double-click to edit">${taskCells(subView(t, s), "data-sub-done")}</div>`).join("");
 }
 
 function inToDo(t) {
@@ -1156,7 +1177,9 @@ function tasksView() {
   const body = ui.taskView === "Done"
     ? [...tasks].sort((a, b) => (b.due || "").localeCompare(a.due || "")).map(taskRow).join("")
     : taskGroups(tasks, today(), categoryRank).map((g) => `<h3 class="history-day">${g.label}</h3>${g.tasks.map(taskRow).join("")}`).join("");
-  const widths = `--c-subject:${measureWidth(data().subjects.map((s) => itemLabel("subjects", s.id)), 34)}px;`
+  // Subject is as wide as the longest subject actually shown.
+  const shown = new Set(tasks.flatMap((t) => [t.subject, ...(t.subtasks ?? []).map((s) => subView(t, s).subject)]));
+  const widths = `--c-subject:${measureWidth(data().subjects.filter((s) => shown.has(s.id)).map((s) => itemLabel("subjects", s.id)), 34)}px;`
     + `--c-type:${measureWidth(data().categories.map((c) => itemLabel("categories", c.id)), 34)}px`;
   main.innerHTML = `<div class="tasks-page" style="${widths}"><div class="row tasks-head"><h1 style="margin:0">Tasks</h1>
       <div class="calendar-views" role="group" aria-label="Show">${["To do", "Done"].map((v) =>
@@ -1192,9 +1215,32 @@ function tasksView() {
   });
   list.addEventListener("dblclick", (e) => {
     if (e.target.closest("input")) return;
-    const id = e.target.closest("[data-task]")?.dataset.task;
-    if (id) editTask(data().tasks.find((t) => t.id === id));
+    const row = e.target.closest("[data-task]");
+    const task = data().tasks.find((t) => t.id === row?.dataset.task);
+    if (!task) return;
+    const sub = task.subtasks?.find((s) => s.id === row.dataset.sub);
+    if (sub) editSubtask(task, sub);
+    else editTask(task);
   });
+}
+
+function editSubtask(task, sub) {
+  const shown = subView(task, sub);
+  formDialog("Edit subtask", [
+    ["name", "Subtask", shown.name],
+    ["subject", "Subject", shown.subject, { picker: "subjects" }],
+    ["category", "Type", shown.category, { picker: "categories" }],
+    ["due", "Due", shown.due ? fullDate(shown.due) : ""],
+    ["notes", "Notes", shown.notes],
+  ], (v) => {
+    const problems = [];
+    if (!v.name.trim()) problems.push("Subtask: enter a name.");
+    const due = v.due.trim() ? parseDay8(v.due) : "";
+    if (due === null) problems.push("Due: enter a date as DD.MM.YYYY.");
+    if (problems.length) return problems;
+    Object.assign(sub, { name: v.name.trim(), subject: v.subject, category: v.category, due, notes: v.notes.trim() });
+    return [];
+  }, () => { task.subtasks.splice(task.subtasks.indexOf(sub), 1); });
 }
 
 function parseDay8(text) {
@@ -1220,7 +1266,12 @@ function editTask(task) {
     const due = v.due.trim() ? parseDay8(v.due) : "";
     if (due === null) problems.push("Due: enter a date as DD.MM.YYYY.");
     if (problems.length) return problems;
-    Object.assign(task, { name: v.name.trim(), subject: v.subject, category: v.category, due, notes: v.notes.trim(), subtasks: v.subtasks });
+    // Existing subtasks keep their own subject, type, due date and notes; new ones start with the task's.
+    const subtasks = v.subtasks.map((s) => {
+      const old = task.subtasks?.find((x) => x.id === s.id);
+      return old ? { ...old, name: s.name, done: s.done } : { ...s, subject: v.subject, category: v.category, due, notes: "" };
+    });
+    Object.assign(task, { name: v.name.trim(), subject: v.subject, category: v.category, due, notes: v.notes.trim(), subtasks });
     if (!existing) data().tasks.push({ id: uid(), ...task });
     return [];
   }, existing ? () => { data().tasks.splice(data().tasks.indexOf(task), 1); } : null);
@@ -1292,8 +1343,8 @@ function calendarView() {
           ${["Both", "Work", "Deadlines"].map((v) => `<button class="view-button" data-cal-view="${v}" aria-pressed="${v === (ui.calView ?? "Both")}">${v}</button>`).join("")}
         </div>
         <div class="calendar-actions">
-          ${span === "Day" ? `<button class="btn rest-button" data-rest aria-pressed="${rest}" title="${rest ? "Remove rest day" : "Mark as a rest day"}">Rest day</button>` : ""}
-          <button class="btn schedule-button" data-plan aria-label="Schedule a work block" title="Schedule a work block"><span class="plus-icon" aria-hidden="true"></span><span class="schedule-label">Schedule</span></button>
+          ${span === "Day" ? `<div class="calendar-views"><button class="view-button rest-button" data-rest aria-pressed="${rest}" title="${rest ? "Remove rest day" : "Mark as a rest day"}">Rest day</button></div>` : ""}
+          <div class="calendar-views"><button class="view-button schedule-button" data-plan aria-label="Schedule a work block" title="Schedule a work block"><span class="plus-icon" aria-hidden="true"></span><span class="schedule-label">Schedule</span></button></div>
         </div>
       </div>
     </div>
@@ -1423,13 +1474,15 @@ function startPlan(plan) {
 }
 
 function dueOn(day) {
-  return sortTasks(data().tasks.filter((t) => t.due === day && !t.done), categoryRank);
+  // Open tasks and subtasks due that day; a subtask opens its task's editor.
+  const subs = data().tasks.flatMap((t) => (t.subtasks ?? []).map((s) => ({ ...subView(t, s), open: t.id })));
+  return sortTasks([...data().tasks, ...subs].filter((t) => t.due === day && !t.done), categoryRank);
 }
 
 function dueChips(day, limit) {
   // Open tasks due that day, as small labels in the subject color.
   const due = dueOn(day);
-  const chip = (t) => `<div class="due-chip" data-open-task="${esc(t.id)}" style="--pill:${esc(rowColor(t))}" title="${esc(sessionTitle({ ...t, task: t.name }))}">${esc(t.name)}</div>`;
+  const chip = (t) => `<div class="due-chip" data-open-task="${esc(t.open ?? t.id)}" style="--pill:${esc(rowColor(t))}" title="${esc(sessionTitle({ ...t, task: t.name }))}">${esc(t.name)}</div>`;
   return due.slice(0, limit).map(chip).join("") + (due.length > limit ? `<div class="due-more">+${due.length - limit} more</div>` : "");
 }
 
@@ -1496,7 +1549,7 @@ function drawTimeline(box, days, windows, blocks, plans) {
     else if (rows.length && !rows.at(-1).active) rows.at(-1).last = h + 1;
     else rows.push({ first: h, last: h + 1, active: false });
   }
-  const band = 22;
+  const band = 28;
   const activeCount = rows.filter((r) => r.active).length;
   const availableHour = Math.max(24, (height - header - band * (rows.length - activeCount)) / activeCount);
   const hourH = compact ? Math.min(105, availableHour) : days.length === 1 ? availableHour : Math.min(150, availableHour);
@@ -1516,11 +1569,11 @@ function drawTimeline(box, days, windows, blocks, plans) {
   rows.forEach((row, n) => {
     if (row.active) {
       parts.push(`<div class="hour-line" style="left:${gutter}px;right:6px;top:${row.top}px"></div>`,
-        `<div class="time" style="left:0;width:${gutter - 10}px;top:${row.top + 2}px">${hourLabel(row.first)}</div>`);
+        `<div class="time" style="left:0;width:${gutter - 10}px;top:${Math.max(header, row.top - 9)}px">${hourLabel(row.first)}</div>`);
     } else {
       // A folded stretch is a shaded strip; the hour before it is labeled where it ends.
       parts.push(`<div class="fold" style="left:${gutter}px;right:6px;top:${row.top}px;height:${band}px"></div>`);
-      if (n > 0) parts.push(`<div class="time" style="left:0;width:${gutter - 10}px;top:${row.top + 2}px">${hourLabel(row.first)}</div>`);
+      if (n > 0) parts.push(`<div class="time" style="left:0;width:${gutter - 10}px;top:${row.top - 9}px">${hourLabel(row.first)}</div>`);
     }
   });
   days.forEach((day, i) => {
@@ -1565,8 +1618,10 @@ function drawTimeline(box, days, windows, blocks, plans) {
       if (!sessions.has(row.id)) sessions.set(row.id, { row, start: block.start, end: block.end, inner: [] });
       const entry = sessions.get(row.id);
       entry.start = Math.min(entry.start, block.start);
-      entry.end = Math.max(entry.end, block.end);
-      if (kind === "break") entry.inner.push(block);
+      // A break typed past the end of a finished block never makes the block look longer.
+      const until = row.live ? block.end : Math.min(block.end, row.end);
+      entry.end = Math.max(entry.end, until);
+      if (kind === "break" && until > block.start) entry.inner.push({ ...block, end: until });
     }
     for (const { row, start, end, inner } of sessions.values()) {
       const cat = { color: rowColor(row) };

@@ -284,6 +284,34 @@ check(await run(`(() => { const buttons = [...document.querySelectorAll(".calend
   return buttons.map((x) => x.textContent).join(",") === "Day,Week,Month,Now" && a.fontSize === b.fontSize && a.fontFamily === b.fontFamily
     && Math.abs(now.getBoundingClientRect().height - day.getBoundingClientRect().height) < 1; })()`),
   "Day, Week, Month come first, then Now in the same font and size");
+check(await run(`(() => { const a = document.querySelector("[data-plan]"), b = document.querySelector('[data-cal-view="Both"]'), c = document.querySelector("[data-rest]");
+  const same = (x) => getComputedStyle(x).fontSize === getComputedStyle(b).fontSize && getComputedStyle(x).fontFamily === getComputedStyle(b).fontFamily
+    && Math.abs(x.getBoundingClientRect().height - b.getBoundingClientRect().height) < 1;
+  return same(a) && same(c); })()`), "Schedule and Rest day match Both, Work and Deadlines");
+await run(`(() => {
+  const at = (h, m, s = 0) => { const x = new Date(); x.setHours(h, m, s, 0); return x.getTime() / 1000; };
+  const start = at(13, 0), end = at(15, 44), pauses = [[at(13, 30), at(13, 40)]], breaks = [[at(14, 0, 25), at(14, 20, 40)], [at(15, 30), at(16, 44)]];
+  pomodoro.timer.data.sessions.push({ id: "edit-test", start, end, actual: 4000, planned: 0, break_seconds: 0, pauses, breaks, status: "ended",
+    task: "Edit test", subject: "", category: "", notes: "" });
+  pomodoro.render();
+})()`);
+await sleep(300);
+check(await run(`(() => {
+  const lines = Object.fromEntries([...document.querySelectorAll(".timeline .time")].map((t) => [t.textContent, t]));
+  const line = (h) => [...document.querySelectorAll(".timeline .hour-line")].find((l) => Math.abs(parseFloat(l.style.top) - (parseFloat(lines[h].style.top) + 9)) < 1);
+  const y15 = parseFloat(line("15:00").style.top), y16 = parseFloat(line("16:00").style.top);
+  const block = [...document.querySelectorAll(".timeline .block")].find((b) => b.title.includes("Edit test"));
+  const box = document.querySelector(".timeline").getBoundingClientRect(), r = block.getBoundingClientRect();
+  return Math.abs(r.bottom - box.top - (y15 + (y16 - y15) * 44 / 60)) < 3; })()`),
+  "a session ending at 15:44 ends at 15:44 on the calendar, even with a break typed past its end");
+await run(`document.querySelector('.timeline .block[data-edit="edit-test"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+await run(`document.querySelector('dialog button[value="save"]').click()`);
+check(await run(`pomodoro.timer.data.sessions.find((r) => r.id === "edit-test").actual === 4000`), "saving a session without changes keeps its work minutes");
+await run(`document.querySelector('.timeline .block[data-edit="edit-test"]').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  const f = document.querySelector("#f-start"); f.value = f.value.replace("13:00", "13:30"); document.querySelector('dialog button[value="save"]').click();`);
+check(await run(`Math.round(pomodoro.timer.data.sessions.find((r) => r.id === "edit-test").actual / 60)`) === 90,
+  "moving a session's start recalculates work minutes from what is inside it, never zero");
+await run(`pomodoro.timer.data.sessions.splice(pomodoro.timer.data.sessions.findIndex((r) => r.id === "edit-test"), 1); pomodoro.timer.save(); pomodoro.render();`);
 check(await run(`(() => {
   const lines = [...document.querySelectorAll(".timeline .hour-line")].map((l) => parseFloat(l.style.top));
   const hour = Math.min(...lines.slice(1).map((t, i) => t - lines[i]));
@@ -556,6 +584,19 @@ check(await run(`(() => { const sub = document.querySelector("#task-list .subtas
 await shot("11b-subtasks");
 await run(`{ const b = document.querySelector("#task-list .subtask-row [data-sub-done]"); b.checked = true; b.dispatchEvent(new Event("change", { bubbles: true })); }`);
 check(await run(`pomodoro.timer.data.tasks.find((t) => t.subtasks?.length).subtasks[0].done === true`), "ticking a subtask in the list saves it");
+check(await run(`(() => { const sub = document.querySelector("#task-list .subtask-row"), parent = sub.previousElementSibling;
+  return sub.querySelector(".tc-subject .tag")?.textContent === parent.querySelector(".tc-subject .tag")?.textContent
+    && sub.querySelector(".tc-due").textContent === parent.querySelector(".tc-due").textContent
+    && Math.abs(sub.querySelector(".tc-due").getBoundingClientRect().left - parent.querySelector(".tc-due").getBoundingClientRect().left) < 1; })()`),
+  "a subtask shows its task's subject and due date by default, lined up under the task");
+await run(`document.querySelector("#task-list .subtask-row .task-name").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+check(await run(`document.querySelector("dialog h2").textContent === "Edit subtask" && document.querySelector("#f-subject .picker-button .tag") !== null
+  && document.querySelector("#f-due").value !== ""`), "double-clicking a subtask opens its own editor with subject, type and due date");
+await run(`{ const d = new Date(); d.setDate(d.getDate() + 20); document.querySelector("#f-due").value = String(d.getDate()).padStart(2, "0") + "."
+  + String(d.getMonth() + 1).padStart(2, "0") + "." + d.getFullYear(); document.querySelector('dialog button[value="save"]').click(); }`);
+check(await run(`(() => { const t = pomodoro.timer.data.tasks.find((x) => x.subtasks?.length); const s = t.subtasks[0];
+  return s.due && s.due !== t.due && document.querySelector("#task-list .subtask-row .tc-due").textContent !== document.querySelector("#task-list .subtask-row").previousElementSibling.querySelector(".tc-due").textContent; })()`),
+  "a subtask's due date can differ from its task's");
 check(await run(`(() => { const d = [...document.querySelectorAll(".tc-due")].map((x) => x.textContent);
   return d.includes("Tomorrow") && d.every((x) => /^(Today|Tomorrow|Yesterday|(Next |Last )?[A-Z][a-z]+day|[A-Z][a-z]+ \\d{1,2}, \\d{4})$/.test(x)); })()`),
   "due dates read Today, Tomorrow, Next Monday or January 12, 2027");

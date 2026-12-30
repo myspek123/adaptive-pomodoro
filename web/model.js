@@ -130,6 +130,7 @@ export class Timer {
     // Like earnedSeconds, but below zero after break overtime: the work still owed.
     const s = this.state;
     now ??= this.clock();
+    if (s.phase === "break" && s.brk.kind === kind && now > s.brk.deadline) return -Math.floor(now - s.brk.deadline);
     let pool = (kind === "short" ? this.data.credit : this.data.long_credit) + this.unbanked(now);
     if (s.phase === "break" && s.brk.kind === kind) pool -= Math.max(0, now - s.brk.start) * s.brk.ratio;
     return Math.trunc(pool / breakRatio(this.settings, kind));
@@ -174,13 +175,17 @@ export class Timer {
     // Focus picks up again from the moment the break ends.
     const s = this.state;
     let used = Math.max(0, at - s.brk.start);
-    if (used < 60) {
+    const overtime = at - s.brk.deadline;
+    // A break ended within a minute is a misclick and counts as work, unless it already ran out.
+    if (used < 60 && overtime < 0) {
       s.accrued += used;
       used = 0;
     }
     const pool = s.brk.kind === "short" ? "credit" : "long_credit";
-    // Overtime can take the pool below zero; more work earns it back.
-    this.data[pool] -= used * s.brk.ratio;
+    // The work clock stood still during the break. After overtime the balance is exactly the
+    // overtime below zero, whatever it was before; more work earns it back.
+    if (overtime > 0) this.data[pool] = -overtime * s.brk.ratio;
+    else this.data[pool] -= used * s.brk.ratio;
     if (used) (s.breaks ??= []).push([s.brk.start, at]);
     delete s.brk;
     Object.assign(s, { phase: "running", resumed: at });

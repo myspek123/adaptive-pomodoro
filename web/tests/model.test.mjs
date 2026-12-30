@@ -382,3 +382,28 @@ test("continuing a block brings back its break balance, even a debt that END WOR
   env.timer.continueLast(false);
   assert.equal(env.timer.balanceSeconds("short"), -2 * 60);
 });
+
+test("a break that runs out stops the work clock, even when it was shorter than a minute", () => {
+  const env = setup();
+  env.timer.command("START FOCUS");
+  env.advance(150);
+  assert.equal(env.timer.balanceSeconds("short"), 30);
+  env.timer.command("TAKE SHORT BREAK");
+  env.advance(50);
+  assert.equal(env.timer.balanceSeconds("short"), -20);
+  env.timer.command("END BREAK");
+  assert.equal(env.timer.elapsed(), 150);
+  assert.equal(env.timer.balanceSeconds("short"), -20);
+  assert.equal(env.timer.state.breaks.length, 1);
+});
+
+test("after overtime the balance is the overtime below zero, whatever was left before", () => {
+  const env = setup({ credit: 3000, long_credit: 3000 });
+  env.timer.command("START FOCUS");
+  env.advance(600);
+  env.timer.command("TAKE SHORT BREAK");
+  const planned = env.timer.remaining();
+  env.advance(planned + 90);
+  env.timer.command("END BREAK");
+  assert.equal(env.timer.balanceSeconds("short"), -90);
+});

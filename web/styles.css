@@ -381,3 +381,20 @@ dialog.confirm { width: min(440px, 92vw); }
 /* Appearance: the app icon preview. */
 .brand-icon { border-radius: 8px; border: 1px solid var(--line); object-fit: cover; }
 .setting input.brand-name { width: 18rem; }
+/* Month arrows sit in the middle of their buttons (a chevron's point pulls it off centre). */
+.interval-arrow span { transform: translateX(-2px) rotate(45deg); }
+.interval-arrow[data-move="-1"] span { transform: translateX(2px) rotate(225deg); }
+/* Rest day and Schedule look like Both, Work and Deadlines. */
+.calendar-actions .rest-button[aria-pressed="true"] { color: var(--on-focus, var(--dark-ink)); }
+.schedule-button .plus-icon { width: 12px; height: 12px; }
+.schedule-button .plus-icon::before { width: 12px; top: 5px; }
+.schedule-button .plus-icon::after { height: 12px; left: 5px; }
+/* Tasks: Subject is only as wide as the longest subject. */
+.task-row { grid-template-columns: 26px var(--c-subject, 13rem) minmax(12rem, 3fr) minmax(var(--c-type, 12rem), 1fr)
+  minmax(10rem, 1fr) minmax(0, 1.2fr); }
+@media (max-width: 760px) { .task-row { grid-template-columns: 24px minmax(0, 1fr) auto; } }
+/* Tasks: only the name column stretches, so an indented subtask lines up with Type, Due and Notes above it. */
+.task-row { grid-template-columns: 26px var(--c-subject, 13rem) minmax(10rem, 1fr) var(--c-type, 12rem) 10rem 13rem; }
+.subtask-row { margin-left: 40px; padding: 8px 16px; gap: 14px 24px; font-size: inherit; }
+.subtask-row .task-name { font-weight: 500; }
+@media (max-width: 760px) { .task-row { grid-template-columns: 24px minmax(0, 1fr) auto; } .subtask-row { margin-left: 24px; } }
