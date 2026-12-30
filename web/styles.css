@@ -520,3 +520,16 @@ html.modal-open { background: color-mix(in srgb, #000 55%, var(--bg)); scrollbar
 .activity-members { margin-left: 30px; overflow: clip; }
 .activity-members:not([hidden]) { animation: unfold .3s ease; }
 .activity-members.closing { animation: fold .28s ease forwards; }
+/* Deadlines: name on the left, a tiny done box on the right; subtasks follow their task, slightly indented. */
+.due-chip { display: flex; align-items: center; gap: 4px; }
+.due-chip .chip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-check { flex: 0 0 auto; width: 12px; height: 12px; margin: 0; accent-color: var(--focus); cursor: pointer; }
+.due-chip.sub { margin-left: 8px; }
+.due-chip.done .chip-name { color: var(--muted); }
+/* Week and Day: deadline columns line up with the calendar's day columns. */
+.due-grid { column-gap: 0; }
+.due-grid .due-day { padding: 0 3px; }
+/* Week: the day names over the deadline columns, styled like the calendar's day names. */
+.due-head { text-align: center; font-size: 15px; padding: 4px 0 6px; cursor: pointer; color: var(--ink); }
+.due-head.today { color: var(--focus); font-weight: 700; }
+.due-head:hover { text-decoration: underline; }

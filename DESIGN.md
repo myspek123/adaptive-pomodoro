@@ -23,3 +23,5 @@ All visible dates are DD/MM/YYYY (Yaron, 30.12.2026), except the relative wordin
 Task suggestions (What are you working on?, Switch task, and the Task field when editing a work block) list open subtasks indented under their task, follow the chosen subject, and only filter by name once you type. A picked subtask is linked as "task id:subtask id", so END WORK asks whether that subtask is done. In Month, Activities, a subject split into levels (names ending in HL or SL, or one level dragged under the other in Settings; HL and SL are dropped from the combined name) shows as one combined row; one click shows each level, double-click shows each time.
 
 Every break counts as a break, however short (Yaron, 30.12.2026; the earlier rule that breaks under 60 seconds count as work is removed). The Break time after BACK TO WORK is exactly what showed when it was clicked.
+
+Calendar deadlines show done and open tasks in priority order, each task followed by its subtasks due that day, with a tiny done box on the right that ticks or unticks them. In Week the deadline columns line up with the calendar columns and the day names appear once, above the deadlines.

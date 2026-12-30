@@ -613,7 +613,7 @@ check(await run(`getComputedStyle(document.querySelector('[data-side="clear"]'))
 await run(`if (document.querySelector("dialog").open) document.querySelector('dialog button[value="clear"]').click();
   document.querySelector('[data-page="Calendar"]').click();`);
 await sleep(200);
-check(await run(`[...document.querySelectorAll(".month .due-chip")].some((c) => c.textContent === "Bibliography")`), "Month shows open tasks on their due day");
+check(await run(`[...document.querySelectorAll(".month .due-chip .chip-name")].some((c) => c.textContent === "Bibliography")`), "Month shows open tasks on their due day");
 await run(`document.querySelector('[data-cal-view="Deadlines"]').click()`);
 check(await run(`!document.querySelector(".month .tile .m") && document.querySelector(".month .due-chip") !== null`), "Deadlines view hides work time");
 await run(`document.querySelector('[data-cal-view="Work"]').click()`);
@@ -675,6 +675,33 @@ check(await run(`(() => { const fam = [...document.querySelectorAll("[data-famil
   return !members.hidden && names.includes("History - HL") && names.includes("History - SL"); })()`),
   "one click on History shows the History - HL time and the History - SL time");
 await shot("19-activities-levels");
+await run(`(() => { const d = pomodoro.timer.data; const bib = d.tasks.find((t) => t.name === "Bibliography");
+  d.tasks.push({ id: "exam", name: "Exam", subject: "", category: d.categories.find((c) => c.name === "Summative").id, due: bib.due, notes: "", done: false });
+  pomodoro.timer.save(); pomodoro.ui.day = bib.due; document.querySelector('[data-span="Week"]').click(); })()`);
+await sleep(300);
+check(await run(`(() => { const bib = pomodoro.timer.data.tasks.find((t) => t.name === "Bibliography");
+  const col = [...document.querySelectorAll(".due-grid .due-day")][(new Date(bib.due + "T12:00").getDay() + 6) % 7];
+  const names = [...col.querySelectorAll(".chip-name")].map((n) => n.textContent);
+  return names.join(",") === "Exam,Bibliography,Outline"; })()`),
+  "deadlines on a day follow priority, with each task's subtasks right after it, done ones included");
+check(await run(`(() => { const chip = [...document.querySelectorAll(".due-grid .due-chip")].find((c) => c.textContent.includes("Outline"));
+  const box = chip.querySelector(".chip-check"); const r = box.getBoundingClientRect(), c = chip.getBoundingClientRect();
+  return box.checked && r.right > c.right - 12 && r.width <= 14; })()`), "each deadline has a tiny done box on its right, ticked when done");
+check(await run(`(() => { const lines = [...document.querySelectorAll(".timeline .col-line")].map((h) => Math.round(h.getBoundingClientRect().left));
+  const cols = [...document.querySelectorAll(".due-grid .due-day")].map((c) => Math.round(c.getBoundingClientRect().left));
+  return lines.length === 7 && cols.length === 7 && cols.every((x, i) => Math.abs(x - lines[i]) <= 1); })()`), "Week deadlines line up with the days of the calendar below");
+check(await run(`document.querySelectorAll(".due-grid .due-head").length === 7 && !document.querySelector(".timeline .day-head")`),
+  "the day names show once, above the deadlines");
+await shot("20-week-deadlines");
+await run(`{ const box = [...document.querySelectorAll(".due-grid .due-chip")].find((c) => c.textContent.includes("Exam")).querySelector(".chip-check");
+  box.click(); }`);
+check(await run(`pomodoro.timer.data.tasks.find((t) => t.id === "exam").done === true && document.querySelector('[data-span="Week"]').getAttribute("aria-pressed") === "true"`),
+  "ticking a deadline's box marks it done without leaving the calendar");
+await run(`document.querySelector('[data-span="Month"]').click()`);
+await run(`{ const chip = [...document.querySelectorAll(".month .due-chip")].find((c) => c.textContent.includes("Exam")); chip.querySelector(".chip-check").click(); }`);
+check(await run(`pomodoro.timer.data.tasks.find((t) => t.id === "exam").done === false && document.querySelector('[data-span="Month"]').getAttribute("aria-pressed") === "true"`),
+  "in Month the box also works and does not open the day");
+await run(`pomodoro.timer.data.tasks = pomodoro.timer.data.tasks.filter((t) => t.id !== "exam"); pomodoro.timer.save(); document.querySelector('[aria-label="Go to this month"]').click();`);
 
 // Calendar layout, full weeks, notices, subtasks and repeated category names.
 await run(`document.querySelector('[data-page="Calendar"]').click(); document.querySelector('[data-span="Month"]').click()`);

@@ -1563,6 +1563,7 @@ function calendarView() {
     if ("plan" in b.dataset) editPlan();
   });
   main.querySelector("#cal-body").addEventListener("dblclick", (e) => {
+    if (e.target.closest(".chip-check")) return;
     const id = e.target.closest("[data-open-task]")?.dataset.openTask;
     if (id) { e.stopPropagation(); editTask(data().tasks.find((t) => t.id === id)); }
   });
@@ -1643,6 +1644,7 @@ function monthView() {
     <h2>Planned blocks</h2>
     ${upcoming.length ? upcoming.map(planCard).join("") : '<p class="muted">Nothing planned for the next 7 days.</p>'}`;
   document.getElementById("cal-body").addEventListener("click", (e) => {
+    if (e.target.closest(".chip-check")) return;
     const day = e.target.closest("[data-day]")?.dataset.day;
     if (day) openDay(day);
     const start = e.target.closest("[data-plan-start]")?.dataset.planStart;
@@ -1719,15 +1721,32 @@ function startPlan(plan) {
 }
 
 function dueOn(day) {
-  // Open tasks and subtasks due that day; a subtask opens its task's editor.
-  const subs = data().tasks.flatMap((t) => (t.subtasks ?? []).map((s) => ({ ...subView(t, s), open: t.id })));
-  return sortTasks([...data().tasks, ...subs].filter((t) => t.due === day && !t.done), categoryRank);
+  // Tasks and subtasks due that day, done or not, in priority order. A task's subtasks follow it;
+  // subtasks whose task is due another day come last. A subtask opens its task's editor.
+  const subsOf = (t) => sortTasks((t.subtasks ?? []).map((x) => ({ ...subView(t, x), open: t.id, ref: `${t.id}:${x.id}`, sub: true }))
+    .filter((x) => x.due === day), categoryRank);
+  const tasks = sortTasks(data().tasks.filter((t) => t.due === day), categoryRank);
+  const others = data().tasks.filter((t) => t.due !== day);
+  return [...tasks.flatMap((t) => [{ ...t, ref: t.id }, ...subsOf(t)]), ...sortTasks(others.flatMap(subsOf), categoryRank)];
 }
 
+document.addEventListener("change", (e) => {
+  // The small box on a deadline marks that task or subtask done, or not done.
+  if (!e.target.matches(".chip-check")) return;
+  const ref = taskRef(e.target.dataset.ref);
+  if (!ref) return;
+  Object.assign(ref.item, { done: e.target.checked, done_at: e.target.checked ? Date.now() / 1000 : null });
+  timer.save();
+  setNotice(e.target.checked ? `${ref.view.name} done.` : `${ref.view.name} is not done.`);
+  render();
+});
+
 function dueChips(day, limit) {
-  // Open tasks due that day, as small labels in the subject color.
+  // Tasks due that day, as small labels in the subject color, each with a done box.
   const due = dueOn(day);
-  const chip = (t) => `<div class="due-chip" data-open-task="${esc(t.open ?? t.id)}" style="--pill:${esc(rowColor(t))}" title="${esc(sessionTitle({ ...t, task: t.name }))}">${esc(t.name)}</div>`;
+  const chip = (t) => `<div class="due-chip ${t.done ? "done" : ""} ${t.sub ? "sub" : ""}" data-open-task="${esc(t.open ?? t.id)}" style="--pill:${esc(rowColor(t))}"
+    title="${esc(sessionTitle({ ...t, task: t.name }))}"><span class="chip-name">${esc(t.name)}</span>
+    <input type="checkbox" class="chip-check" data-ref="${esc(t.ref)}" ${t.done ? "checked" : ""} aria-label="Done: ${esc(t.name)}"></div>`;
   return due.slice(0, limit).map(chip).join("") + (due.length > limit ? `<div class="due-more">+${due.length - limit} more</div>` : "");
 }
 
@@ -1741,30 +1760,38 @@ function timeline(days) {
   const body = document.getElementById("cal-body");
   const show = ui.calView ?? "Both";
   const anyDue = days.some((d) => dueOn(d).length);
-  const dueGrid = !anyDue ? "" : `<div class="due-grid" style="grid-template-columns:repeat(${days.length}, 1fr)">${days.map((d) =>
-    `<div class="due-day">${days.length > 1 ? `<div class="muted">${dueText(d)}</div>` : ""}${dueChips(d, 99)}</div>`).join("")}</div>`;
-  if (show === "Deadlines") {
-    body.innerHTML = dueGrid;
-    return;
-  }
-  body.innerHTML = `${show === "Both" ? dueGrid : ""}<div class="legend calendar-legend">
+  const gutter = body.clientWidth < 720 ? 50 : 64;
+  // In a week the day names head the deadline columns, once; the calendar below then has no second row of names.
+  const heads = days.length > 1 && show !== "Work" && anyDue;
+  const dueGrid = !anyDue ? "" : `<div class="due-grid" style="grid-template-columns:repeat(${days.length}, minmax(0, 1fr));padding:0 6px 0 ${gutter}px">${days.map((d) =>
+    `<div class="due-day">${heads ? `<div class="due-head ${d === today() ? "today" : ""}" data-day="${d}">${dueText(d)}</div>` : ""}${dueChips(d, 99)}</div>`).join("")}</div>`;
+  const legend = `<div class="legend calendar-legend">
         <span><span class="box" style="background:var(--focus);border-color:var(--focus)"></span>Work ${focusText(totals.focus)}</span>
         <span class="${totals.break ? "" : "zero-total"}"><span class="box" style="border-color:var(--break)"></span>Break ${focusText(totals.break)}</span>
-      </div>
-    <div class="timeline" id="timeline"></div>`;
+      </div>`;
+  if (show === "Deadlines") {
+    body.innerHTML = dueGrid;
+  } else {
+    body.innerHTML = `${show === "Both" ? legend + dueGrid : legend}<div class="timeline" id="timeline"></div>`;
+  }
+  body.querySelector(".due-grid")?.addEventListener("click", (e) => {
+    const day = e.target.closest(".due-head")?.dataset.day;
+    if (day) openDay(day);
+  });
+  if (show === "Deadlines") return;
   const box = document.getElementById("timeline");
-  const draw = () => drawTimeline(box, days, windows, blocks, plans);
+  const draw = () => drawTimeline(box, days, windows, blocks, plans, heads);
   draw();
   window.onresize = () => { if (document.getElementById("timeline") === box) draw(); };
 }
 
-function drawTimeline(box, days, windows, blocks, plans) {
+function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
   const span = Math.round((windows[0][1] - windows[0][0]) / 3600);
   const width = box.clientWidth;
   const compact = width < 720;
   const height = window.innerHeight - box.getBoundingClientRect().top - window.scrollY - 64;
   const gutter = compact ? 50 : 64;
-  const header = days.length > 1 ? 30 : 0;
+  const header = days.length > 1 && !headsAbove ? 30 : 0;
   const busy = new Set();
   days.forEach((_, i) => {
     const begin = windows[i][0];
