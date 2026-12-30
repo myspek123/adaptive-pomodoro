@@ -274,6 +274,9 @@ const shortSessionFits = `(() => {
     && text.bottom <= card.bottom && detail.textContent.includes("4 min");
 })()`;
 check(await run(`document.querySelectorAll(".timeline .block").length`) >= 2, "Day view shows the focus blocks");
+check(await run(`(() => { const b = document.querySelector(".timeline .block"); const st = getComputedStyle(b);
+  return st.backgroundColor !== st.borderLeftColor && parseFloat(st.borderLeftWidth) >= 3 && st.color === getComputedStyle(document.documentElement).color; })()`),
+  "work blocks are soft tints of their subject color with a thin full-color stripe and the main text color");
 check(await run(`document.querySelectorAll(".timeline .break-block").length`) >= 2, "Day view shows the breaks");
 check(await run(shortSessionFits), "Day view keeps a four-minute session's title and duration visible");
 check(await run(`[...document.querySelectorAll(".timeline .block")].some((item) =>
@@ -620,6 +623,11 @@ check(await run(`[...document.querySelectorAll(".month .due-chip .chip-name")].s
 check(await run(`(() => { const c = document.querySelector(".month .due-chip"); return parseFloat(getComputedStyle(c).fontSize) >= 14
   && [...document.querySelectorAll(".month .tile")].every((t) => t.querySelectorAll(".due-chip").length <= 3); })()`),
   "Month deadlines are at least 14 px and show up to three per day");
+check(await run(`(() => { const lab = pomodoro.timer.data.tasks.find((t) => t.name === "Lab Report");
+  return lab.done && lab.due < new Date().toISOString().slice(0, 10) && ![...document.querySelectorAll(".due-chip .chip-name")].some((c) => c.textContent === "Lab Report"); })()`),
+  "a done task leaves the calendar once its due date has passed");
+check(await run(`[...document.querySelectorAll(".due-chip.done .chip-name")].some((c) => c.textContent === "Paper 2")`),
+  "a done task due later stays on the calendar, ticked");
 await run(`document.querySelector('[data-cal-view="Deadlines"]').click()`);
 check(await run(`!document.querySelector(".month .tile .m") && document.querySelector(".month .due-chip") !== null`), "Deadlines view hides work time");
 await run(`document.querySelector('[data-cal-view="Work"]').click()`);

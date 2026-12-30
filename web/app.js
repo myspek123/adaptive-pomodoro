@@ -1615,8 +1615,9 @@ function monthView() {
     const seconds = show === "Deadlines" ? 0 : totals[day] ?? 0;
     const share = Math.min(1, seconds / (settings().daily * 60));
     const scheduled = day >= today() && gridPlans.some((p) => localDay(p.start) === day && !p.done);
-    const color = seconds ? `color-mix(in srgb, #9caf88 ${Math.round(20 + 22 * share)}%, var(--panel))`
-      : scheduled ? "color-mix(in srgb, #c98b78 22%, var(--panel))" : "var(--panel)";
+    // Soft tints of the Appearance work and break colors: deeper for more work, never loud.
+    const color = seconds ? `color-mix(in srgb, var(--focus) ${Math.round(10 + 16 * share)}%, var(--panel))`
+      : scheduled ? "color-mix(in srgb, var(--break) 14%, var(--panel))" : "var(--panel)";
     const rest = data().rests.includes(day) ? '<span class="muted rest-mark">Rest</span>' : "";
     return `<div class="tile ${day === today() ? "today" : ""} ${seconds ? "worked" : ""} ${scheduled && !seconds ? "planned" : ""} ${outside ? "outside" : ""}" data-day="${day}"
       title="${seconds ? `${focusText(seconds)} worked` : scheduled ? "Planned" : ""}" style="background:${color}">
@@ -1725,10 +1726,12 @@ function startPlan(plan) {
 function dueOn(day) {
   // Tasks and subtasks due that day, done or not, in priority order. A task's subtasks follow it;
   // subtasks whose task is due another day come last. A subtask opens its task's editor.
+  // A done one stays until its due date has passed, the same as in Tasks.
+  const shown = (t) => t.due === day && (!t.done || day >= today());
   const subsOf = (t) => sortTasks((t.subtasks ?? []).map((x) => ({ ...subView(t, x), open: t.id, ref: `${t.id}:${x.id}`, sub: true }))
-    .filter((x) => x.due === day), categoryRank);
-  const tasks = sortTasks(data().tasks.filter((t) => t.due === day), categoryRank);
-  const others = data().tasks.filter((t) => t.due !== day);
+    .filter(shown), categoryRank);
+  const tasks = sortTasks(data().tasks.filter(shown), categoryRank);
+  const others = data().tasks.filter((t) => !tasks.includes(t));
   return [...tasks.flatMap((t) => [{ ...t, ref: t.id }, ...subsOf(t)]), ...sortTasks(others.flatMap(subsOf), categoryRank)];
 }
 
@@ -1785,6 +1788,16 @@ function timeline(days) {
   const draw = () => drawTimeline(box, days, windows, blocks, plans, heads);
   draw();
   window.onresize = () => { if (document.getElementById("timeline") === box) draw(); };
+}
+
+function calmBlock(color) {
+  // A calm work block: a soft tint of the subject color with a thin stripe of the full color, and dark text.
+  return `background:color-mix(in srgb, ${esc(color)} 32%, var(--panel));border-left:4px solid ${esc(color)};color:var(--ink)`;
+}
+
+function calmBreak(color) {
+  // A break inside a block: a slightly deeper tint of the same subject color.
+  return `color-mix(in srgb, ${esc(darker(color, 0.2))} 52%, var(--panel))`;
 }
 
 function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
@@ -1881,10 +1894,9 @@ function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
         const top = yOf(block.start - begin);
         const when = `${hhmm(block.start)}–${hhmm(block.end)}`;
         const length = focusText(block.end - block.start);
-        const shade = darker(rowColor(row));
         addEvent(top, yOf(block.end - begin), 22, (left, w, top, height) =>
           parts.push(`<div class="break-block" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
-          style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;background:${shade};border-color:${shade};color:${inkOn(shade)}">Break ${length} · ${when}</div>`));
+          style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;background:${calmBreak(rowColor(row))};border-color:transparent;color:var(--ink)">Break ${length} · ${when}</div>`));
         continue;
       }
       if (!sessions.has(row.id)) sessions.set(row.id, { row, start: block.start, end: block.end, inner: [] });
@@ -1897,7 +1909,6 @@ function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
     }
     for (const { row, start, end, inner } of sessions.values()) {
       const cat = { color: rowColor(row) };
-      const shade = darker(cat.color);
       const title = sessionTitle(row);
       const name = label(row);
       const span = `${hhmm(row.start)}–${row.live ? "now" : hhmm(row.end)}`;
@@ -1913,12 +1924,12 @@ function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
             const pTitle = sessionTitle({ ...p, parts: null });
             const pName = days.length > 1 ? p.task || pTitle : pTitle;
             parts.push(`<div class="block stripe ${pBottom - pTop < 40 ? "short" : ""}" data-edit="${esc(row.id)}" title="${esc(pTitle)} · ${focusText(p.work)}"
-              style="left:${left}px;width:${w}px;top:${pTop}px;height:${pBottom - pTop}px;background:${esc(rowColor(p))}">
+              style="left:${left}px;width:${w}px;top:${pTop}px;height:${pBottom - pTop}px;${calmBlock(rowColor(p))}">
               <div class="block-heading"><div class="t">${esc(pName)}</div></div><div class="l">${hhmm(p.from)}–${row.live && p === stripes.at(-1) ? "now" : hhmm(p.to)} · ${focusText(p.work)}</div></div>`);
           }
         } else {
           parts.push(`<div class="block ${height < 40 ? "short" : ""}" data-edit="${esc(row.id)}" title="${esc(title)} · ${detail}"
-            style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;background:${esc(cat.color)}">
+            style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;${calmBlock(cat.color)}">
             <div class="block-heading"><div class="t">${esc(name)}</div></div><div class="l">${detail}</div></div>`);
         }
         for (const b of inner) {
@@ -1927,7 +1938,7 @@ function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
           const top = Math.max(displayTop + (height < 40 ? 22 : 40), yOf(b.start - begin));
           const bottom = Math.min(displayTop + height - 2, Math.max(yOf(b.end - begin), top + 22));
           if (bottom - top >= 18) parts.push(`<div class="break-block inner" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
-            style="left:${left + 10}px;width:${w - 20}px;top:${top}px;height:${bottom - top}px;background:${shade};border-color:${shade};color:${inkOn(shade)}">Break ${length} · ${when}</div>`);
+            style="left:${left + 10}px;width:${w - 20}px;top:${top}px;height:${bottom - top}px;background:${calmBreak(cat.color)};border-color:transparent;color:var(--ink)">Break ${length} · ${when}</div>`);
         }
       });
     }

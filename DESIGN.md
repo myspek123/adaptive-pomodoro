@@ -27,3 +27,5 @@ Every break counts as a break, however short (Yaron, 30.12.2026; the earlier rul
 Calendar deadlines show done and open tasks in priority order, each task followed by its subtasks due that day, with a tiny done box on the right that ticks or unticks them. In Week the deadline columns line up with the calendar columns and the day names appear once, above the deadlines.
 
 All text sizes follow the Text size chosen in Appearance (sizes are relative to it, never under 14 px); only the timer digits have their own size. Calendar day names and hour labels use the main text color. Month shows up to three deadlines per day, then "+N more".
+
+Calendar colors are calm (Yaron, 30.12.2026): work blocks are soft tints of the subject color with a thin full-color stripe on the left and the main text color; breaks are a slightly deeper tint; Month days are soft tints of the Appearance work and break colors. Done tasks and subtasks leave the calendar once their due date has passed, the same as in Tasks.
