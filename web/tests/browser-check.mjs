@@ -226,6 +226,12 @@ await run(`document.querySelector('[data-section="Alerts"]').click()`);
 check(await run(`!document.querySelector('[name="start_sound"]') && document.querySelector('[data-page-section="Alerts"]').textContent.includes("Break over sound")
   && document.querySelector('[data-page-section="Alerts"]').textContent.includes("Keep screen on during breaks")`),
   "Alerts has no Start sound and says the settings are about breaks");
+await run(`document.querySelector('[data-section="Insights"]').click()`);
+check(await run(`(() => { const t = document.querySelector("#settings-tool").textContent;
+  return !/Consistency|commitments|Interruptions|pauses per session/.test(t) && /This week/.test(t) && /Daily average/.test(t)
+    && [...document.querySelectorAll("#settings-tool .insight-value")].every((v) => !/\d+ min\b/.test(v.textContent)); })()`),
+  "Insights drops Consistency, commitments and interruptions, and writes times in hours");
+await shot("21-insights");
 for (const [section, heading] of [["Insights", "Productivity insights"], ["Data", "Data"]]) {
   await run(`document.querySelector('[data-section="${section}"]').click()`);
   check(await run(`document.querySelector("#settings-tool h2").textContent === "${heading}"
@@ -461,6 +467,17 @@ check(await run(`!document.querySelector("dialog").open &&getComputedStyle(docum
 await run(`document.querySelector('[data-span="Day"]').click(); document.querySelector('[data-page="Timer"]').click();
   document.querySelector('[data-page="Calendar"]').click();`);
 check(await run(`document.querySelector('[data-span="Month"]').getAttribute("aria-pressed")`) === "true", "Calendar always opens on Month");
+{
+  const before = await run(`document.querySelector(".period-title").textContent`);
+  for (let i = 0; i < 6; i++) await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 600, y: 400, deltaX: 30, deltaY: 0 });
+  await sleep(300);
+  const after = await run(`document.querySelector(".period-title").textContent`);
+  check(after !== before, "a two-finger swipe sideways moves to the next month");
+  await sleep(800);
+  for (let i = 0; i < 6; i++) await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 600, y: 400, deltaX: -30, deltaY: 0 });
+  await sleep(300);
+  check(await run(`document.querySelector(".period-title").textContent`) === before, "swiping the other way goes back one month");
+}
 await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="Subjects & categories"]').click();
   document.querySelector('[data-list="subjects"] [data-add]').click(); document.querySelector("#f-name").value = "Art";
   document.querySelector('dialog button[value="save"]').click();

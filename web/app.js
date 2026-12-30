@@ -1573,6 +1573,23 @@ function calendarView() {
   else timeline(days);
 }
 
+// Calendar: a two-finger sideways swipe on a touchpad moves one month, week or day.
+const swipe = { total: 0, until: 0, reset: 0 };
+document.addEventListener("wheel", (e) => {
+  if (ui.page !== "Calendar" || dialog.open || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+  e.preventDefault();
+  const now = Date.now();
+  if (now < swipe.until) return;
+  clearTimeout(swipe.reset);
+  swipe.reset = setTimeout(() => { swipe.total = 0; }, 200);
+  swipe.total += e.deltaX;
+  if (Math.abs(swipe.total) < 80) return;
+  moveDate(swipe.total > 0 ? 1 : -1);
+  swipe.total = 0;
+  // One swipe moves once: the rest of the same gesture is ignored.
+  swipe.until = now + 700;
+}, { passive: false });
+
 function moveDate(direction) {
   if (direction === 0) ui.day = today();
   else if (ui.span === "Month") {
@@ -1615,9 +1632,9 @@ function monthView() {
     const seconds = show === "Deadlines" ? 0 : totals[day] ?? 0;
     const share = Math.min(1, seconds / (settings().daily * 60));
     const scheduled = day >= today() && gridPlans.some((p) => localDay(p.start) === day && !p.done);
-    // Soft tints of the Appearance work and break colors: deeper for more work, never loud.
-    const color = seconds ? `color-mix(in srgb, var(--focus) ${Math.round(10 + 16 * share)}%, var(--panel))`
-      : scheduled ? "color-mix(in srgb, var(--break) 14%, var(--panel))" : "var(--panel)";
+    // Worked days are sage green, deeper the closer they come to the daily goal; planned days a soft clay.
+    const color = seconds ? `color-mix(in srgb, #9caf88 ${Math.round(20 + 22 * share)}%, var(--panel))`
+      : scheduled ? "color-mix(in srgb, #c98b78 22%, var(--panel))" : "var(--panel)";
     const rest = data().rests.includes(day) ? '<span class="muted rest-mark">Rest</span>' : "";
     return `<div class="tile ${day === today() ? "today" : ""} ${seconds ? "worked" : ""} ${scheduled && !seconds ? "planned" : ""} ${outside ? "outside" : ""}" data-day="${day}"
       title="${seconds ? `${focusText(seconds)} worked` : scheduled ? "Planned" : ""}" style="background:${color}">
@@ -1792,12 +1809,12 @@ function timeline(days) {
 
 function calmBlock(color) {
   // A calm work block: a soft tint of the subject color with a thin stripe of the full color, and dark text.
-  return `background:color-mix(in srgb, ${esc(color)} 32%, var(--panel));border-left:4px solid ${esc(color)};color:var(--ink)`;
+  return `background:color-mix(in srgb, ${esc(color)} 58%, var(--panel));border-left:4px solid ${esc(color)};color:var(--ink)`;
 }
 
 function calmBreak(color) {
   // A break inside a block: a slightly deeper tint of the same subject color.
-  return `color-mix(in srgb, ${esc(darker(color, 0.2))} 52%, var(--panel))`;
+  return `color-mix(in srgb, ${esc(darker(color, 0.25))} 78%, var(--panel))`;
 }
 
 function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
@@ -2002,30 +2019,90 @@ function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
 
 // ---------- insights ----------
 
+function hm(seconds) {
+  // Insights write every time in hours and minutes, such as 0h 45m or 12h 05m.
+  const minutes = Math.round(Math.max(0, seconds) / 60);
+  return `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
+}
+
 function insightsView(target) {
-  const rows = data().sessions;
+  const rows = liveSessions();
   const totals = dailyTotals(rows);
   const day = today();
   const week = weekStart(day);
-  const goal = settings().daily;
-  const weekly = settings().weekly;
-  const sum = (from, to) => Object.entries(totals).filter(([d]) => d >= from && d <= to).reduce((s, [, v]) => s + v, 0);
-  const total = sum(week, day);
-  const previous = sum(addDays(week, -7), addDays(week, -1));
-  const [current, longest] = streaks(totals, data().rests, goal * 60, day);
-  const due = occurrences(data(), week, day).filter((p) => p.done
-    || (p.start + p.duration < Date.now() / 1000 && !data().rests.includes(localDay(p.start))));
-  const completed = due.filter((p) => p.done).length;
-  const metric = (title, value) => `<div class="card"><div class="grow"><div class="title">${title}</div><div class="muted">${value}</div></div></div>`;
-  const parts = [
-    metric("Work goals", `Today ${focusText(totals[day] ?? 0)} of ${goal} min · This week ${focusText(total)} of ${weekly} min · Last week ${focusText(previous)}`),
-    metric("Consistency", `Current streak ${current} days · Longest streak ${longest} days · Highest day ${focusText(Math.max(0, ...Object.values(totals)))}`),
-    metric("Weekly commitments", due.length ? `${Math.round(100 * completed / due.length)}% completed (${completed} of ${due.length}) · ${due.length - completed} missed` : "No commitments due this week."),
-  ];
-  if (rows.length) {
-    const pauses = rows.reduce((s, r) => s + r.pauses.length, 0);
-    parts.push(metric("Interruptions", `${(pauses / rows.length).toFixed(1)} pauses per session (${rows.length} sessions)`));
+  const sum = (from, to) => Object.entries(totals).filter(([d]) => d >= from && d <= to).reduce((n, [, v]) => n + v, 0);
+  const card = (title, value, detail = "") => `<div class="card insight"><div class="grow"><div class="title">${title}</div>
+    <div class="insight-value">${value}</div>${detail ? `<div class="muted">${detail}</div>` : ""}</div></div>`;
+  if (!rows.length) {
+    target.innerHTML = '<h2>Productivity insights</h2><p class="muted">No work yet. Insights appear after your first work block.</p>';
+    return;
   }
+  const parts = [];
+  // 1. Goals, in hours.
+  const thisWeek = sum(week, day);
+  const lastWeekSoFar = sum(addDays(week, -7), addDays(day, -7));
+  const goalWeek = settings().weekly * 60;
+  const change = thisWeek - lastWeekSoFar;
+  parts.push(card("This week", `${hm(thisWeek)} of ${hm(goalWeek)}`,
+    `${Math.round(100 * thisWeek / goalWeek)}% of the weekly goal · ${change >= 0 ? "+" : "−"}${hm(Math.abs(change))} compared with this point last week`));
+  parts.push(card("Today", `${hm(totals[day] ?? 0)} of ${hm(settings().daily * 60)}`));
+  // 2. Daily average.
+  const avg7 = sum(addDays(day, -6), day) / 7;
+  const avg28 = sum(addDays(day, -27), day) / 28;
+  parts.push(card("Daily average", `${hm(avg7)} a day this past week`, `${hm(avg28)} a day over the last 4 weeks`));
+  // 3. Best time of day: the two hours with the most work in the last 4 weeks.
+  const byHour = Array(24).fill(0);
+  for (let n = 0; n < 28; n++) {
+    for (const b of dayBlocks(rows, addDays(day, -n)).filter((x) => x.kind === "focus")) {
+      for (let t = b.start; t < b.end;) {
+        const d = new Date(t * 1000);
+        const next = Math.min(b.end, new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + 1).getTime() / 1000);
+        byHour[d.getHours()] += next - t;
+        t = next;
+      }
+    }
+  }
+  const pairs = byHour.map((v, h) => [h, v + (byHour[h + 1] ?? 0)]).slice(0, 23);
+  const [bestHour, bestSeconds] = pairs.reduce((a, b) => (b[1] > a[1] ? b : a));
+  if (bestSeconds > 0) parts.push(card("Your best time to work", `${pad(bestHour)}:00 to ${pad(bestHour + 2)}:00`,
+    `${hm(bestSeconds)} of work fell in these two hours over the last 4 weeks`));
+  // 4. Strongest weekday over the last 8 weeks.
+  const byWeekday = Array(7).fill(0);
+  for (let n = 1; n <= 56; n++) { const d = addDays(day, -n); byWeekday[(parseDay(d).getDay() + 6) % 7] += totals[d] ?? 0; }
+  const strongest = byWeekday.indexOf(Math.max(...byWeekday));
+  const names = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"];
+  if (byWeekday[strongest] > 0) parts.push(card("Strongest day", names[strongest], `${hm(byWeekday[strongest] / 8)} on average over the last 8 weeks`));
+  // 5. Subjects in the last 4 weeks, levels combined (History - HL and History - SL count as History).
+  const from = addDays(day, -27);
+  const bySubject = new Map();
+  for (const row of rows) {
+    const seconds = Object.entries(dailyTotals([row])).filter(([d]) => d >= from && d <= day).reduce((n, [, v]) => n + v, 0);
+    if (!seconds) continue;
+    const pieces = partsOf(row).length ? partsOf(row).map((p) => [p.subject ?? "", p.work * seconds / (row.actual || 1)]) : [[row.subject ?? "", seconds]];
+    for (const [id, value] of pieces) {
+      const subject = data().subjects.find((x) => x.id === id);
+      const top = subject?.parent ? data().subjects.find((x) => x.id === subject.parent) ?? subject : subject;
+      const name = top ? top.name.replace(LEVEL, "").trim() || top.name : "No subject";
+      bySubject.set(name, (bySubject.get(name) ?? 0) + value);
+    }
+  }
+  const all = [...bySubject.values()].reduce((a, b) => a + b, 0);
+  const ranked = [...bySubject].sort((a, b) => b[1] - a[1]);
+  if (ranked.length) parts.push(card("Where your time went", ranked.slice(0, 3).map(([name, v]) => `${esc(name)} ${hm(v)}`).join(" · "),
+    `Last 4 weeks · ${ranked.slice(0, 3).map(([name, v]) => `${esc(name)} ${Math.round(100 * v / all)}%`).join(" · ")}`));
+  // 6. Work blocks this month.
+  const month = day.slice(0, 7);
+  const blocksThisMonth = rows.filter((r) => localDay(r.start).startsWith(month) && r.actual > 0);
+  if (blocksThisMonth.length) {
+    const longest = blocksThisMonth.reduce((a, b) => (b.actual > a.actual ? b : a));
+    parts.push(card("Work blocks this month", `${hm(blocksThisMonth.reduce((n, r) => n + r.actual, 0) / blocksThisMonth.length)} on average`,
+      `${blocksThisMonth.length} blocks · longest ${hm(longest.actual)} (${esc(sessionTitle(longest))})`));
+  }
+  // 7. Tasks.
+  const weekStartTime = parseDay(week).getTime() / 1000;
+  const doneThisWeek = data().tasks.flatMap((t) => [t, ...(t.subtasks ?? [])]).filter((t) => t.done && (t.done_at ?? 0) >= weekStartTime).length;
+  const overdue = data().tasks.filter((t) => !t.done && t.due && t.due < day).length;
+  parts.push(card("Tasks", `${doneThisWeek} done this week`, overdue ? `${overdue} overdue` : "Nothing overdue"));
   target.innerHTML = `<h2>Productivity insights</h2>${parts.join("")}`;
 }
 

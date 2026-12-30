@@ -29,3 +29,5 @@ Calendar deadlines show done and open tasks in priority order, each task followe
 All text sizes follow the Text size chosen in Appearance (sizes are relative to it, never under 14 px); only the timer digits have their own size. Calendar day names and hour labels use the main text color. Month shows up to three deadlines per day, then "+N more".
 
 Calendar colors are calm (Yaron, 30.12.2026): work blocks are soft tints of the subject color with a thin full-color stripe on the left and the main text color; breaks are a slightly deeper tint; Month days are soft tints of the Appearance work and break colors. Done tasks and subtasks leave the calendar once their due date has passed, the same as in Tasks.
+
+Insights (Settings): this week and today against the goals, daily average, best two hours to work, strongest weekday, where the time went by subject (levels combined), work blocks this month, and tasks done or overdue; every time in hours and minutes. On the Calendar a two-finger sideways touchpad swipe moves one month, week or day. Worked Month days are sage green, deeper toward the daily goal; work blocks are 58% tints of the subject color.

@@ -537,3 +537,7 @@ html.modal-open { background: color-mix(in srgb, #000 55%, var(--bg)); scrollbar
 .month .head, .timeline .time { color: var(--ink); }
 .month .tile { min-height: 6.4rem; }
 .rest-mark { float: right; font-size: max(14px, .875rem); }
+/* Insights: the main figure stands out, the detail sits under it. */
+.insight .insight-value { font-size: 1.25rem; font-weight: 700; margin: 2px 0; }
+/* Two-finger sideways swipes move the calendar instead of the browser going back a page. */
+html { overscroll-behavior-x: none; }
