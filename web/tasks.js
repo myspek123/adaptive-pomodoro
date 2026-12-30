@@ -1,5 +1,5 @@
 // Tasks: Notion CSV import, priority order and date groups.
-import { addDays, isoDate, weekStart } from "./analysis.js";
+import { addDays, daysBetween, isoDate, parseDay, weekStart } from "./analysis.js";
 
 export const TYPE_ORDER = ["Summative", "Formative", "Homework", "Project", "Catch-up"];
 export const TYPE_COLORS = { Summative: "#c98b78", Formative: "#8fae8b", Homework: "#7d9bbd", Project: "#a88b6e", "Catch-up": "#a68fba" };
@@ -71,6 +71,22 @@ export function sortTasks(tasks, rankOf) {
   // Closest due date first; on the same day, the type higher in the categories list comes first.
   return [...tasks].sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999")
     || rankOf(a.category) - rankOf(b.category) || a.name.localeCompare(b.name));
+}
+
+export function dueLabel(iso, todayIso) {
+  // Near dates in words (Today, Friday, Next Monday); farther ones as "January 12, 2027".
+  if (!iso) return "";
+  const date = parseDay(iso);
+  const weekday = date.toLocaleString("en-US", { weekday: "long" });
+  const days = daysBetween(todayIso, iso);
+  const week = daysBetween(weekStart(todayIso), weekStart(iso)) / 7;
+  if (days === 0) return "Today";
+  if (days === 1) return "Tomorrow";
+  if (days === -1) return "Yesterday";
+  if (week === 0) return days > 0 ? weekday : `Last ${weekday}`;
+  if (week === 1) return `Next ${weekday}`;
+  if (week === -1) return `Last ${weekday}`;
+  return date.toLocaleString("en-US", { month: "long", day: "numeric", year: "numeric" });
 }
 
 export function taskGroups(tasks, todayIso, rankOf) {

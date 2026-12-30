@@ -158,8 +158,13 @@ await sleep(300);
 await run(`window.__sessions = pomodoro.timer.data.sessions.length; document.querySelector('[data-action="TAKE SHORT BREAK"]').click()`);
 await sleep(400);
 check(await run(`document.querySelector("#state-label").textContent === "Short break"
-  && document.querySelector("#earned").textContent.startsWith("Work so far")`), "a short break runs inside the focus session");
+  && /^Break \\d{2}:\\d{2} .*Work so far/.test(document.querySelector("#earned").textContent)`), "a short break runs inside the focus session and shows its break time");
 await shot("2-break");
+await run(`pomodoro.timer.data.timer.brk.start -= 600; pomodoro.timer.data.timer.brk.deadline -= 600; pomodoro.timer.save()`);
+await sleep(400);
+check(await run(`document.querySelector("#earned").textContent.startsWith("Break -")`), "the Break line goes below zero during overtime");
+await shot("2a-overtime");
+await run(`pomodoro.timer.data.timer.brk.start += 600; pomodoro.timer.data.timer.brk.deadline += 600; pomodoro.timer.save()`);
 await run(`document.querySelector('[data-action="END BREAK"]').click()`);
 check(await run(`pomodoro.timer.state.phase === "running" && pomodoro.timer.state.kind === "focus" && pomodoro.timer.data.sessions.length === window.__sessions`),
   "ending the break continues the same focus session");
@@ -250,7 +255,7 @@ const shortSessionFits = `(() => {
   if (!detail || !title) return false;
   const card = block.getBoundingClientRect();
   const text = detail.getBoundingClientRect();
-  return card.height >= 44 && title.getBoundingClientRect().top >= card.top && title.scrollWidth <= title.clientWidth + 1
+  return card.height >= 22 && title.getBoundingClientRect().top >= card.top && title.scrollWidth <= title.clientWidth + 1
     && text.bottom <= card.bottom && detail.textContent.includes("4 min");
 })()`;
 check(await run(`document.querySelectorAll(".timeline .block").length`) >= 2, "Day view shows the focus blocks");
@@ -273,10 +278,25 @@ await run(`document.querySelector('[aria-label="Previous day"]').click()`);
 check(await run(`document.querySelector(".period-title").textContent`) !== period, "previous arrow moves the day");
 await run(`document.querySelector('[aria-label="Go to today"]').click()`);
 check(await run(`document.querySelector(".period-title").textContent`) === period, "Now returns to today");
+check(await run(`(() => { const buttons = [...document.querySelectorAll(".calendar-period .view-button")];
+  const now = document.querySelector(".calendar-now"), day = document.querySelector('[data-span="Day"]');
+  const a = getComputedStyle(now), b = getComputedStyle(day);
+  return buttons.map((x) => x.textContent).join(",") === "Day,Week,Month,Now" && a.fontSize === b.fontSize && a.fontFamily === b.fontFamily
+    && Math.abs(now.getBoundingClientRect().height - day.getBoundingClientRect().height) < 1; })()`),
+  "Day, Week, Month come first, then Now in the same font and size");
+check(await run(`(() => {
+  const lines = [...document.querySelectorAll(".timeline .hour-line")].map((l) => parseFloat(l.style.top));
+  const hour = Math.min(...lines.slice(1).map((t, i) => t - lines[i]));
+  const block = [...document.querySelectorAll(".timeline .block")].find((b) => b.title.includes("Biology exam"));
+  return Math.abs(block.getBoundingClientRect().height - hour * 1.25) < 3; })()`),
+  "a 75-minute block is exactly one and a quarter hours tall");
 await shot("4-day");
 await run(`document.querySelector('[data-span="Week"]').click()`);
 await sleep(300);
 check(await run(`document.querySelectorAll(".timeline .day-head").length`) === 7, "Week view shows 7 days");
+check(await run(`[...document.querySelectorAll(".timeline .block .t")].some((t) => t.textContent === "Quick review")
+  && ![...document.querySelectorAll(".timeline .block .t")].some((t) => t.textContent.includes(" - "))`),
+  "Week blocks show the task name, not the subject or category");
 check(await run(`document.querySelectorAll("#day-history .history-day").length >= 1 && document.querySelectorAll("#day-history .card").length >= 2`),
   "Week view lists its history under the calendar, separated by day");
 await shot("5-week");
@@ -316,6 +336,19 @@ check(await run(`getComputedStyle(document.documentElement).fontSize`) === "18px
 await run(`{ const c = document.querySelector('[data-look="focus"]'); c.value = "#123456"; c.dispatchEvent(new Event("input", { bubbles: true })); }`);
 check(await run(`getComputedStyle(document.documentElement).getPropertyValue("--focus").trim()`) === "#123456", "a single color can be changed on top of a template");
 await shot("7-appearance");
+await run(`{ const n = document.querySelector('[data-brand="name"]'); n.value = "Study Clock"; n.dispatchEvent(new Event("input", { bubbles: true })); n.dispatchEvent(new Event("change", { bubbles: true })); }`);
+check(await run(`document.title === "Study Clock" && pomodoro.timer.settings.app_name === "Study Clock"`), "the app name can be changed in Settings");
+await run(`(async () => { const c = document.createElement("canvas"); c.width = 300; c.height = 200; const g = c.getContext("2d"); g.fillStyle = "#e33"; g.fillRect(0, 0, 300, 200);
+  const blob = await new Promise((r) => c.toBlob(r, "image/png")); const t = new DataTransfer(); t.items.add(new File([blob], "icon.png", { type: "image/png" }));
+  const f = document.querySelector("[data-brand-file]"); f.files = t.files; f.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+await sleep(400);
+check(await run(`pomodoro.timer.settings.app_icon?.startsWith("data:image/png") && document.querySelector('link[rel="icon"]').href.startsWith("data:")
+  && document.querySelector(".app-mark").src.startsWith("data:")`), "a new icon replaces the tab and header icon");
+await shot("7b-name-icon");
+await run(`document.querySelector("[data-brand-reset]").click()`);
+check(await run(`!pomodoro.timer.settings.app_icon && document.querySelector(".app-mark").src.endsWith("pomodoro-192.png")`), "Original icon brings the old icon back");
+await run(`{ const n = document.querySelector('[data-brand="name"]'); n.value = ""; n.dispatchEvent(new Event("input", { bubbles: true })); n.dispatchEvent(new Event("change", { bubbles: true })); }`);
+check(await run(`document.title === "Adaptive Pomodoro"`), "an empty name goes back to Adaptive Pomodoro");
 await run(`document.querySelector('[name="beeps"]').value = "2"; document.querySelector("#settings-form").requestSubmit()`);
 check(await run(`pomodoro.timer.settings.beeps`) === 2, "settings save");
 await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="Appearance"]').click(); document.querySelector('[data-template="Sage"]').click()`);
@@ -327,6 +360,8 @@ check(await run(`!document.querySelector(".month").textContent.includes("planned
 check(await run(`document.querySelector("#cal-body").textContent.includes("Activities")
   && !document.querySelector("#cal-body").textContent.includes("By category") && document.querySelectorAll("#cal-body .tag").length >= 1`),
   "Month shows Activities per subject only");
+check(await run(`(() => { const h = [...document.querySelectorAll("#cal-body h2")].map((x) => x.textContent); return h.indexOf("Activities") < h.indexOf("Planned blocks"); })()`),
+  "Month lists Activities before Planned blocks");
 await run(`document.querySelector('[data-plan]').click()`);
 check(await run(`document.querySelector("#f-start").value === "09:00" && document.querySelector("#f-end").value === "10:00"`),
   "a new focus block starts with a one-hour start and end time");
@@ -435,6 +470,8 @@ await run(`document.querySelector('[data-task-view="To do"]').click();
   const box = [...document.querySelectorAll("#task-list .task-row")].find((r) => r.textContent.includes("Worksheet")).querySelector("[data-done]");
   box.checked = true; box.dispatchEvent(new Event("change", { bubbles: true }));`);
 check(await run(`pomodoro.timer.data.tasks.find((t) => t.name === "Worksheet").done === true`), "ticking a task marks it done");
+check(await run(`[...document.querySelectorAll("#task-list .task-row.done")].some((r) => r.textContent.includes("Worksheet"))`),
+  "a ticked task stays in To do until its due date has passed");
 await run(`document.querySelector('[data-page="Timer"]').click()`);
 await run(`document.querySelector("#task").dispatchEvent(new Event("focus"))`);
 check(await run(`!document.querySelector("#suggest .sg-due")`), "Timer suggestions leave out due dates");
@@ -460,6 +497,8 @@ await sleep(300);
 await run(`pomodoro.timer.data.timer.start -= 1200; pomodoro.timer.data.timer.accrued += 1200; pomodoro.timer.save();
   document.querySelector('[data-side="switch"]').click();`);
 check(await run(`document.querySelector("dialog h2").textContent === "Switch task"`), "SWITCH TASK opens a small window");
+check(await run(`document.querySelector("#sw-suggest").hidden && document.activeElement?.id !== "sw-task"`),
+  "Switch task opens without opening the task list");
 await run(`const i = document.querySelector("#sw-task"); i.value = "Reading notes"; i.dispatchEvent(new Event("input"));
   document.querySelector("#sw-subject .picker-button").click(); document.querySelector("#sw-subject [data-pick]").click();
   document.querySelector('dialog button[value="switch"]').click();`);
@@ -482,8 +521,11 @@ await run(`document.querySelectorAll("dialog .part-name")[1].value = "Reading no
 check(await run(`pomodoro.timer.data.sessions.some((r) => r.parts?.[1]?.task === "Reading notes 2")`), "a task inside a switched block can be renamed");
 await run(`document.querySelector('[data-page="Timer"]').click(); const t = document.querySelector("#task"); t.value = "Scratch"; t.dispatchEvent(new Event("input"));
   pomodoro.render();`);
-await run(`document.querySelector('[data-side="clear"]').click()`);
+await run(`window.__headTop = document.querySelector("#task").getBoundingClientRect().top; document.querySelector('[data-side="clear"]').click()`);
 check(await run(`document.querySelector("#task").value === "" && !document.querySelector("#main .picker-button .tag")`), "Clear empties the work information");
+check(await run(`getComputedStyle(document.querySelector('[data-side="clear"]')).visibility === "hidden"
+  && Math.abs(document.querySelector("#task").getBoundingClientRect().top - window.__headTop) < 1`),
+  "Clear hides itself without moving the panel");
 await run(`if (document.querySelector("dialog").open) document.querySelector('dialog button[value="clear"]').click();
   document.querySelector('[data-page="Calendar"]').click();`);
 await sleep(200);
@@ -507,10 +549,16 @@ await run(`document.querySelector('[data-page="Tasks"]').click()`);
 await run(`[...document.querySelectorAll("#task-list .task-row")][0].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
 await run(`document.querySelector("[data-add-sub]").click(); document.querySelector(".sub-name").value = "Find sources";
   document.querySelector('dialog button[value="save"]').click();`);
-check(await run(`pomodoro.timer.data.tasks.some((t) => t.subtasks?.[0]?.name === "Find sources")
-  && document.querySelector("#task-list .sub-count")?.textContent === "0/1"`), "a task can have subtasks, shown as 0/1 in the list");
-check(await run(`(() => { const d = document.querySelector(".tc-due").textContent; return /^[A-Z][a-z]+day \\d{2}\\.\\d{2}\\.\\d{4}$/.test(d); })()`),
-  "due dates read like Wednesday 30.12.2026");
+check(await run(`(() => { const sub = document.querySelector("#task-list .subtask-row"), parent = sub?.previousElementSibling;
+  return pomodoro.timer.data.tasks.some((t) => t.subtasks?.[0]?.name === "Find sources") && sub.textContent.includes("Find sources")
+    && parent.classList.contains("task-row") && sub.getBoundingClientRect().left > parent.getBoundingClientRect().left + 20; })()`),
+  "subtasks show in the list, indented under their task");
+await shot("11b-subtasks");
+await run(`{ const b = document.querySelector("#task-list .subtask-row [data-sub-done]"); b.checked = true; b.dispatchEvent(new Event("change", { bubbles: true })); }`);
+check(await run(`pomodoro.timer.data.tasks.find((t) => t.subtasks?.length).subtasks[0].done === true`), "ticking a subtask in the list saves it");
+check(await run(`(() => { const d = [...document.querySelectorAll(".tc-due")].map((x) => x.textContent);
+  return d.includes("Tomorrow") && d.every((x) => /^(Today|Tomorrow|Yesterday|(Next |Last )?[A-Z][a-z]+day|[A-Z][a-z]+ \\d{1,2}, \\d{4})$/.test(x)); })()`),
+  "due dates read Today, Tomorrow, Next Monday or January 12, 2027");
 await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="Subjects & categories"]').click();
   document.querySelector('[data-list="categories"] [data-add]').click(); document.querySelector("#f-name").value = "Reading";
   document.querySelector('dialog button[value="save"]').click();`);

@@ -8,8 +8,10 @@ The Windows title bar controls window size, minimizes to the taskbar and quits t
 
 Settings uses a section list and aligned rows with standard desktop controls. Export, backup, restore and categories live on the separate Data screen.
 
-The web shortcut icon uses a lime stopwatch with an upward arrow on Midnight navy. The mark fits inside the Android icon safe area and is shared by the browser tab and installed web shortcuts.
+The web shortcut icon uses a lime stopwatch with an upward arrow on Midnight navy. Settings, Appearance lets the user rename the app and replace the icon in the browser tab and header (the installed shortcut keeps the original). The mark fits inside the Android icon safe area and is shared by the browser tab and installed web shortcuts.
 
-Web navigation uses a compact desktop tab bar and a collapsible screen menu on phones. Calendar puts the date between navigation arrows, groups the views, and compresses empty time without labeling it. Focus blocks retain their time ranges and labels.
+Web navigation uses a compact desktop tab bar and a collapsible screen menu on phones. Calendar puts the date between navigation arrows, then Day, Week and Month, then Now in the same style. Only empty stretches of 3 hours or more fold, into a shaded strip with the hour before it labeled, so every block's height matches its real length. Blocks under 40 px show name and time on one line. Week blocks show the task name only.
 
 The web app's main screens are Timer, Calendar, History, and Settings. Settings contains Subjects, Insights, and Data. The Timer shows Subject above Category and uses hours only once the clock reaches an hour.
+
+Task due dates read Today, Tomorrow, a weekday, Next or Last plus a weekday, and farther dates as "January 12, 2027" (Yaron's explicit exception to DD.MM.YYYY). Subtasks sit indented under their task. A ticked task stays in To do until its due date has passed.

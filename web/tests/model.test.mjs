@@ -344,3 +344,41 @@ test("weekday plans repeat Monday to Friday", () => {
   const days = occurrences(data, "2026-12-21", addDays("2026-12-21", 6)).map((p) => isoDate(new Date(p.start * 1000)));
   assert.deepEqual(days, ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25"]);
 });
+
+test("due dates read Today, Tomorrow, Friday, Next Monday, then the full date", async () => {
+  const { dueLabel } = await import("../tasks.js");
+  // Wednesday 30.12.2026.
+  const day = "2026-12-30";
+  assert.deepEqual(["2026-12-30", "2026-12-31", "2027-01-02", "2027-01-04", "2027-01-10", "2026-12-29", "2026-12-28", "2026-12-22", "2027-01-12", "2026-12-01", ""]
+    .map((d) => dueLabel(d, day)),
+  ["Today", "Tomorrow", "Saturday", "Next Monday", "Next Sunday", "Yesterday", "Last Monday", "Last Tuesday", "January 12, 2027", "December 1, 2026", ""]);
+});
+
+test("the break balance counts down during a break, into overtime, and is kept afterwards", () => {
+  const env = setup();
+  env.timer.command("START FOCUS");
+  env.advance(30 * 60);
+  env.timer.command("TAKE SHORT BREAK");
+  assert.equal(env.timer.balanceSeconds("short"), 6 * 60);
+  env.advance(8 * 60);
+  assert.equal(env.timer.balanceSeconds("short"), -2 * 60);
+  env.timer.command("END BREAK");
+  env.timer.command("PAUSE");
+  env.reopen();
+  env.timer.command("RESUME");
+  assert.equal(env.timer.balanceSeconds("short"), -2 * 60);
+  assert.deepEqual(env.timer.state.breaks.length, 1);
+});
+
+test("continuing a block brings back its break balance, even a debt that END WORK cleared", () => {
+  const env = setup();
+  env.timer.command("START FOCUS");
+  env.advance(30 * 60);
+  env.timer.command("TAKE SHORT BREAK");
+  env.advance(8 * 60);
+  env.timer.command("END BREAK");
+  env.timer.command("END FOCUS");
+  assert.equal(env.timer.balanceSeconds("short"), 0);
+  env.timer.continueLast(false);
+  assert.equal(env.timer.balanceSeconds("short"), -2 * 60);
+});

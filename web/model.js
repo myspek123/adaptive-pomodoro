@@ -237,6 +237,9 @@ export class Timer {
       this.data.long_credit = Math.max(0, this.data.long_credit - (accidental.banked ?? 0));
     }
     this.data.sessions.pop();
+    const ended = this.data.ended_credit;
+    if (ended?.id === row.id) Object.assign(this.data, { credit: ended.credit, long_credit: ended.long_credit });
+    delete this.data.ended_credit;
     const gap = Math.max(0, now - row.end);
     const pauses = row.pauses.map(([a, b]) => [a, b ?? row.end]);
     if (!countGap && gap >= 1) pauses.push([row.end, now]);
@@ -311,6 +314,8 @@ export class Timer {
       this.data.focus_draft = focusMetadata({});
       if (s.config.earned_breaks) {
         this.bank(now);
+        // Kept so that continuing this block brings its break balance back, debt included.
+        this.data.ended_credit = { id: s.id, credit: this.data.credit, long_credit: this.data.long_credit };
         this.data.credit_until = now + 3600;
         if (this.data.credit < 0 || this.data.long_credit < 0) {
           // Ending work while owing break time wipes the slate: no debt and no leftover break time.

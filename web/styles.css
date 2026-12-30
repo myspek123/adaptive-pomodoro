@@ -363,3 +363,21 @@ dialog.high { margin: 6vh auto auto; }
 dialog.confirm { width: min(440px, 92vw); }
 /* Month: days from the next and previous month are faded. */
 .tile.outside { opacity: .45; }
+/* Tasks: Notes gets less room, the other columns spread out. */
+.task-row { grid-template-columns: 26px minmax(var(--c-subject, 13rem), 1fr) minmax(12rem, 3fr) minmax(var(--c-type, 12rem), 1fr)
+  minmax(10rem, 1fr) minmax(0, 1.2fr); column-gap: 24px; }
+@media (max-width: 760px) { .task-row { grid-template-columns: 24px minmax(0, 1fr) auto; } }
+/* Subtasks sit under their task, indented to the task's name column. */
+.subtask-row { margin-left: 40px; padding: 6px 16px; gap: 16px; font-size: 15px; }
+.subtask-row.done .task-name { text-decoration: line-through; color: var(--muted); }
+/* Calendar: a folded empty stretch is a shaded strip; short blocks put name and time on one line. */
+.timeline .fold { position: absolute; border-radius: 4px;
+  background: repeating-linear-gradient(135deg, var(--line) 0 2px, transparent 2px 8px); opacity: .55; }
+.block.short { display: flex; align-items: center; gap: 8px; padding-block: 0; }
+.block.short .block-heading { min-width: 0; flex: 0 1 auto; }
+.block.short .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.block.short .block-heading { flex: 0 0 auto; max-width: 100%; }
+.block.short .l { flex: 0 1 auto; min-width: 0; }
+/* Appearance: the app icon preview. */
+.brand-icon { border-radius: 8px; border: 1px solid var(--line); object-fit: cover; }
+.setting input.brand-name { width: 18rem; }

@@ -4,7 +4,7 @@ import {
 } from "./analysis.js";
 import { ALERT_TONES, alertPreferences, BEEP_SPEEDS, COLORS, normalize, Timer, uid } from "./model.js";
 import { playAlert, unlockAudio } from "./sound.js";
-import { notionTasks, sortTasks, taskGroups, TYPE_COLORS, TYPE_ORDER } from "./tasks.js";
+import { dueLabel, notionTasks, sortTasks, taskGroups, TYPE_COLORS, TYPE_ORDER } from "./tasks.js";
 
 const KEY = "adaptive-pomodoro";
 const FONTS = {
@@ -95,7 +95,7 @@ function measureWidth(texts, extra) {
 function notify(message, config) {
   setNotice(message);
   if (config.notifications && "Notification" in window && Notification.permission === "granted" && document.hidden) {
-    new Notification("Adaptive Pomodoro", { body: message, silent: true });
+    new Notification(appName(), { body: message, silent: true });
   }
   sound("end", config);
 }
@@ -173,6 +173,23 @@ function applyTheme() {
   root.setProperty("--digits-font", DIGITS[current.digits] ?? DIGITS.Monospace);
   root.setProperty("--on-focus", inkOn(current.focus));
   document.querySelector('meta[name="theme-color"]').content = current.bg;
+  applyBrand();
+}
+
+const DEFAULT_NAME = "Adaptive Pomodoro";
+const DEFAULT_ICON = { mark: "icons/pomodoro-192.png", tab: "icons/pomodoro.ico" };
+const appName = () => settings().app_name || DEFAULT_NAME;
+
+function applyBrand() {
+  // The name and icon chosen in Settings, Appearance: browser tab, header and notifications.
+  const icon = settings().app_icon;
+  document.title = appName();
+  const mark = document.querySelector(".app-mark");
+  mark.src = icon || DEFAULT_ICON.mark;
+  mark.alt = appName();
+  const tab = document.querySelector('link[rel="icon"]');
+  tab.href = icon || DEFAULT_ICON.tab;
+  tab.setAttribute("sizes", icon ? "192x192" : "16x16 32x32 48x48");
 }
 
 function shade(color, amount = 0.65) {
@@ -324,7 +341,8 @@ function timerView() {
       </section>
       <aside class="side">
         <div class="row side-head"><h2>Work information</h2><span class="spacer"></span>
-          ${task || subject || category ? '<button type="button" class="btn small" data-side="clear" title="Empty the name, subject and category">Clear</button>' : ""}</div>
+          <button type="button" class="btn small" data-side="clear" title="Empty the name, subject and category"
+            ${task || subject || category ? "" : 'style="visibility:hidden"'}>Clear</button></div>
         <label for="task">What are you working on?</label>
         <div class="suggest-box"><input class="field" id="task" value="${esc(task)}" maxlength="80" autocomplete="off">
           <div class="suggest-list" id="suggest" hidden></div></div>
@@ -346,10 +364,12 @@ function timerView() {
   }, (typed) => {
     // Free text is fine: it just isn't linked to a task.
     timer.setFocusDetails({ task: typed, task_id: "" });
+    showClear();
     paintTimer();
   });
   bindPickers(main, (field, value) => {
     timer.setFocusDetails({ [field]: value });
+    showClear();
     paintTimer();
   });
   const busy = working || state.phase === "break";
@@ -375,6 +395,13 @@ function timerView() {
   });
   ui.signature = null;
   paintTimer();
+}
+
+function showClear() {
+  // Clear keeps its place in the heading, so the panel never jumps when it appears.
+  const { task, subject, category } = timer.focusDraft;
+  const button = main.querySelector('[data-side="clear"]');
+  if (button) button.style.visibility = task || subject || category ? "" : "hidden";
 }
 
 function tag(item, kind) {
@@ -502,8 +529,9 @@ function openSwitch() {
     setNotice("Switched. The clock keeps running.");
     timerView();
   });
+  // Nothing is focused, so no list opens until the user clicks into a field.
   dialog.showModal();
-  input.focus();
+  document.activeElement?.blur();
 }
 
 function streakHtml() {
@@ -549,12 +577,15 @@ function paintTimer() {
   progress.style.visibility = stopwatch || ["idle", "ready", "countdown"].includes(s.phase) ? "hidden" : "visible";
   progress.firstElementChild.style.width = `${100 * Math.max(0, planned - seconds) / planned}%`;
   const earned = document.getElementById("earned");
-  const short = timer.earnedSeconds("short");
-  if (onBreak) earned.textContent = `Work so far ${clock(timer.elapsed())}`;
-  else if (kind === "focus" && ["running", "paused"].includes(s.phase)) {
+  const signed = (n) => (n < 0 ? `-${clock(-n)}` : clock(n));
+  if (onBreak) {
+    // The break line keeps counting during a break and goes below zero in overtime.
+    const balance = timer.balanceSeconds(s.brk.kind);
+    earned.textContent = `${s.brk.kind === "long" ? "Long break" : "Break"} ${signed(balance)}   ·   Work so far ${clock(timer.elapsed())}`;
+  } else if (kind === "focus" && ["running", "paused"].includes(s.phase)) {
     const balance = timer.balanceSeconds("short");
     const left = timer.longWorkLeft();
-    earned.textContent = `Break ${balance < 0 ? `-${clock(-balance)}` : clock(balance)}   ·   ${left ? `Long break in ${focusText(left)}` : `Long break ${clock(timer.earnedSeconds("long"))}`}`;
+    earned.textContent = `Break ${signed(balance)}   ·   ${left ? `Long break in ${focusText(left)}` : `Long break ${clock(timer.earnedSeconds("long"))}`}`;
   } else earned.textContent = "";
   const actions = timer.actions();
   const details = s.details ?? {};
@@ -1105,16 +1136,23 @@ function taskRow(t) {
   return `<div class="card task-row editable ${t.done ? "done" : ""}" data-task="${esc(t.id)}" title="Double-click to edit">
     <input type="checkbox" class="switch tc-check" data-done ${t.done ? "checked" : ""} aria-label="Done">
     <div class="tc-subject">${subject ? tag(subject, "subjects") : ""}</div>
-    <div class="tc-name"><b class="task-name">${esc(t.name)}</b>${t.subtasks?.length
-      ? ` <span class="muted sub-count">${t.subtasks.filter((s) => s.done).length}/${t.subtasks.length}</span>` : ""}</div>
+    <div class="tc-name"><b class="task-name">${esc(t.name)}</b></div>
     <div class="tc-type">${category ? tag(category, "categories") : ""}</div>
-    <div class="tc-due task-due ${overdue ? "overdue" : ""}">${t.due ? `${parseDay(t.due).toLocaleString("en-GB", { weekday: "long" })} ${fullDate(t.due)}` : ""}</div>
-    <div class="tc-notes muted">${esc(t.notes ?? "")}</div></div>`;
+    <div class="tc-due task-due ${overdue ? "overdue" : ""}" title="${t.due ? fullDate(t.due) : ""}">${esc(dueLabel(t.due, today()))}</div>
+    <div class="tc-notes muted">${esc(t.notes ?? "")}</div></div>${(t.subtasks ?? []).map((s) =>
+    `<div class="card subtask-row editable ${s.done ? "done" : ""}" data-task="${esc(t.id)}" data-sub="${esc(s.id)}" title="Double-click to edit">
+      <input type="checkbox" class="switch" data-sub-done ${s.done ? "checked" : ""} aria-label="Done">
+      <span class="task-name">${esc(s.name)}</span></div>`).join("")}`;
+}
+
+function inToDo(t) {
+  // A ticked task stays in To do until its due date has passed.
+  return !t.done || Boolean(t.due && t.due >= today());
 }
 
 function tasksView() {
   ui.taskView ??= "To do";
-  const tasks = data().tasks.filter((t) => (ui.taskView === "Done") === Boolean(t.done));
+  const tasks = data().tasks.filter((t) => (ui.taskView === "Done" ? t.done : inToDo(t)));
   const body = ui.taskView === "Done"
     ? [...tasks].sort((a, b) => (b.due || "").localeCompare(a.due || "")).map(taskRow).join("")
     : taskGroups(tasks, today(), categoryRank).map((g) => `<h3 class="history-day">${g.label}</h3>${g.tasks.map(taskRow).join("")}`).join("");
@@ -1134,11 +1172,22 @@ function tasksView() {
   main.querySelector("#add-task").onclick = () => editTask();
   const list = main.querySelector("#task-list");
   list.addEventListener("change", (e) => {
+    if (e.target.matches("[data-sub-done]")) {
+      const row = e.target.closest("[data-sub]");
+      const sub = data().tasks.find((x) => x.id === row.dataset.task)?.subtasks?.find((s) => s.id === row.dataset.sub);
+      if (!sub) return;
+      sub.done = e.target.checked;
+      timer.save();
+      setNotice(sub.done ? `${sub.name} done.` : `${sub.name} moved back to To do.`);
+      tasksView();
+      return;
+    }
     if (!e.target.matches("[data-done]")) return;
     const t = data().tasks.find((x) => x.id === e.target.closest("[data-task]").dataset.task);
     Object.assign(t, { done: e.target.checked, done_at: e.target.checked ? Date.now() / 1000 : null });
     timer.save();
-    setNotice(e.target.checked ? `${t.name} done.` : `${t.name} moved back to To do.`);
+    setNotice(!e.target.checked ? `${t.name} moved back to To do.`
+      : inToDo(t) ? `${t.name} done. It stays here until its due date has passed.` : `${t.name} done.`);
     tasksView();
   });
   list.addEventListener("dblclick", (e) => {
@@ -1233,10 +1282,10 @@ function calendarView() {
         <button class="btn interval-arrow" data-move="-1" aria-label="Previous ${span.toLowerCase()}" title="Previous ${span.toLowerCase()}"><span aria-hidden="true"></span></button>
         <h1 class="period-title" title="${title}">${title}</h1>
         <button class="btn interval-arrow" data-move="1" aria-label="Next ${span.toLowerCase()}" title="Next ${span.toLowerCase()}"><span aria-hidden="true"></span></button>
-        <button class="btn calendar-now" data-move="0" aria-label="${current}" title="${current}">Now</button>
         <div class="calendar-views" role="group" aria-label="Calendar view">
           ${["Day", "Week", "Month"].map((view) => `<button class="view-button" data-span="${view}" aria-pressed="${view === span}">${view}</button>`).join("")}
         </div>
+        <div class="calendar-views"><button class="view-button calendar-now" data-move="0" aria-label="${current}" title="${current}">Now</button></div>
       </div>
       <div class="calendar-options">
         <div class="calendar-views" role="group" aria-label="Show">
@@ -1336,10 +1385,10 @@ function monthView() {
     `<div class="card"><div class="grow">${item(key)}</div><b>${focusText(seconds)}</b></div>`).join("")}` : "";
   const history = group("", bySubject, (id) => id ? tag(subjectRow(id)) : '<span class="muted">No subject</span>');
   document.getElementById("cal-body").innerHTML = `<div class="month">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => `<div class="head">${w}</div>`).join("")}${tiles}</div>
-    <h2>Planned blocks</h2>
-    ${upcoming.length ? upcoming.map(planCard).join("") : '<p class="muted">Nothing planned for the next 7 days.</p>'}
     <h2>Activities</h2>
-    ${history || '<p class="muted">No work time this month.</p>'}`;
+    ${history || '<p class="muted">No work time this month.</p>'}
+    <h2>Planned blocks</h2>
+    ${upcoming.length ? upcoming.map(planCard).join("") : '<p class="muted">Nothing planned for the next 7 days.</p>'}`;
   document.getElementById("cal-body").addEventListener("click", (e) => {
     const day = e.target.closest("[data-day]")?.dataset.day;
     if (day) openDay(day);
@@ -1429,13 +1478,25 @@ function drawTimeline(box, days, windows, blocks, plans) {
     }
   });
   if (!busy.size) for (let h = 7; h < 24; h++) busy.add(h);
+  // Only long empty stretches fold (3 hours or more, or before the first and after the last busy hour),
+  // so a block's height matches its real length against the hour labels.
+  const first = Math.min(...busy);
+  const last = Math.max(...busy);
+  const shown = new Set(busy);
+  for (let h = first; h <= last; h++) {
+    if (busy.has(h)) continue;
+    let end = h;
+    while (end <= last && !busy.has(end)) end++;
+    if (end - h < 3) for (let k = h; k < end; k++) shown.add(k);
+    h = end - 1;
+  }
   const rows = [];
   for (let h = 0; h < span; h++) {
-    if (busy.has(h)) rows.push({ first: h, last: h + 1, active: true });
+    if (shown.has(h)) rows.push({ first: h, last: h + 1, active: true });
     else if (rows.length && !rows.at(-1).active) rows.at(-1).last = h + 1;
     else rows.push({ first: h, last: h + 1, active: false });
   }
-  const band = 8;
+  const band = 22;
   const activeCount = rows.filter((r) => r.active).length;
   const availableHour = Math.max(24, (height - header - band * (rows.length - activeCount)) / activeCount);
   const hourH = compact ? Math.min(105, availableHour) : days.length === 1 ? availableHour : Math.min(150, availableHour);
@@ -1452,12 +1513,16 @@ function drawTimeline(box, days, windows, blocks, plans) {
   const column = (width - gutter - 6) / days.length;
   const parts = [];
   const hourLabel = (offset) => hhmm(windows[0][0] + offset * 3600);
-  for (const row of rows) {
+  rows.forEach((row, n) => {
     if (row.active) {
       parts.push(`<div class="hour-line" style="left:${gutter}px;right:6px;top:${row.top}px"></div>`,
         `<div class="time" style="left:0;width:${gutter - 10}px;top:${row.top + 2}px">${hourLabel(row.first)}</div>`);
+    } else {
+      // A folded stretch is a shaded strip; the hour before it is labeled where it ends.
+      parts.push(`<div class="fold" style="left:${gutter}px;right:6px;top:${row.top}px;height:${band}px"></div>`);
+      if (n > 0) parts.push(`<div class="time" style="left:0;width:${gutter - 10}px;top:${row.top + 2}px">${hourLabel(row.first)}</div>`);
     }
-  }
+  });
   days.forEach((day, i) => {
     const x0 = gutter + i * column;
     parts.push(`<div class="col-line" style="left:${x0}px;top:${header}px;height:${y - header}px"></div>`);
@@ -1467,18 +1532,20 @@ function drawTimeline(box, days, windows, blocks, plans) {
     }
     const begin = windows[i][0];
     const events = [];
+    // The Week view names a block by its task alone; the tooltip keeps the subject and category.
+    const label = (row) => (days.length > 1 ? row.task || sessionTitle(row) : sessionTitle(row));
     const addEvent = (start, end, minimum, render) => {
       const height = Math.min(y - header, Math.max(minimum, end - start));
       const top = Math.min(start, y - height);
-      events.push({ top, bottom: top + height, height, render });
+      events.push({ top, bottom: top + height, height, render, realTop: start, realBottom: end });
     };
     for (const plan of plans[i]) {
       const cat = { color: rowColor(plan) };
       const top = yOf(plan.start - begin);
       const bottom = yOf(plan.start + plan.duration - begin);
-      addEvent(top, bottom, 26, (left, w, top, height) =>
+      addEvent(top, bottom, 24, (left, w, top, height) =>
         parts.push(`<div class="plan-block" data-plan-edit="${esc(plan.key)}" title="Planned · ${esc(sessionTitle(plan))} · ${hhmm(plan.start)}"
-        style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;border-color:${esc(cat.color)};color:${esc(cat.color)}">${esc(sessionTitle(plan))}</div>`));
+        style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;border-color:${esc(cat.color)};color:${esc(cat.color)}">${esc(label(plan))}</div>`));
     }
     const sessions = new Map();
     for (const block of blocks[i]) {
@@ -1490,7 +1557,7 @@ function drawTimeline(box, days, windows, blocks, plans) {
         const when = `${hhmm(block.start)}–${hhmm(block.end)}`;
         const length = focusText(block.end - block.start);
         const shade = darker(rowColor(row));
-        addEvent(top, yOf(block.end - begin), 26, (left, w, top, height) =>
+        addEvent(top, yOf(block.end - begin), 22, (left, w, top, height) =>
           parts.push(`<div class="break-block" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
           style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;background:${shade};border-color:${shade};color:${inkOn(shade)}">Break ${length} · ${when}</div>`));
         continue;
@@ -1505,9 +1572,11 @@ function drawTimeline(box, days, windows, blocks, plans) {
       const cat = { color: rowColor(row) };
       const shade = darker(cat.color);
       const title = sessionTitle(row);
+      const name = label(row);
       const span = `${hhmm(row.start)}–${row.live ? "now" : hhmm(row.end)}`;
       const detail = `${span} · ${focusText(row.actual)}`;
-      addEvent(yOf(start - begin), yOf(end - begin), 44, (left, w, displayTop, height) => {
+      // Just tall enough for one line; a block under 40 px shows its name and time side by side.
+      addEvent(yOf(start - begin), yOf(end - begin), 24, (left, w, displayTop, height) => {
         const stripes = partsOf(row);
         if (stripes.length) {
           for (const p of stripes) {
@@ -1515,19 +1584,20 @@ function drawTimeline(box, days, windows, blocks, plans) {
             const pBottom = Math.min(displayTop + height, Math.max(yOf(Math.min(p.to, begin + 86400) - begin), pTop + 22));
             if (pBottom - pTop < 4) continue;
             const pTitle = sessionTitle({ ...p, parts: null });
-            parts.push(`<div class="block stripe" data-edit="${esc(row.id)}" title="${esc(pTitle)} · ${focusText(p.work)}"
+            const pName = days.length > 1 ? p.task || pTitle : pTitle;
+            parts.push(`<div class="block stripe ${pBottom - pTop < 40 ? "short" : ""}" data-edit="${esc(row.id)}" title="${esc(pTitle)} · ${focusText(p.work)}"
               style="left:${left}px;width:${w}px;top:${pTop}px;height:${pBottom - pTop}px;background:${esc(rowColor(p))}">
-              <div class="block-heading"><div class="t">${esc(pTitle)}</div></div><div class="l">${hhmm(p.from)}–${row.live && p === stripes.at(-1) ? "now" : hhmm(p.to)} · ${focusText(p.work)}</div></div>`);
+              <div class="block-heading"><div class="t">${esc(pName)}</div></div><div class="l">${hhmm(p.from)}–${row.live && p === stripes.at(-1) ? "now" : hhmm(p.to)} · ${focusText(p.work)}</div></div>`);
           }
         } else {
-          parts.push(`<div class="block" data-edit="${esc(row.id)}" title="${esc(title)} · ${detail}"
+          parts.push(`<div class="block ${height < 40 ? "short" : ""}" data-edit="${esc(row.id)}" title="${esc(title)} · ${detail}"
             style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;background:${esc(cat.color)}">
-            <div class="block-heading"><div class="t">${esc(title)}</div></div><div class="l">${detail}</div></div>`);
+            <div class="block-heading"><div class="t">${esc(name)}</div></div><div class="l">${detail}</div></div>`);
         }
         for (const b of inner) {
           const when = `${hhmm(b.start)}–${hhmm(b.end)}`;
           const length = focusText(b.end - b.start);
-          const top = Math.max(displayTop + 40, yOf(b.start - begin));
+          const top = Math.max(displayTop + (height < 40 ? 22 : 40), yOf(b.start - begin));
           const bottom = Math.min(displayTop + height - 2, Math.max(yOf(b.end - begin), top + 22));
           if (bottom - top >= 18) parts.push(`<div class="break-block inner" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
             style="left:${left + 10}px;width:${w - 20}px;top:${top}px;height:${bottom - top}px;background:${shade};border-color:${shade};color:${inkOn(shade)}">Break ${length} · ${when}</div>`);
@@ -1536,6 +1606,15 @@ function drawTimeline(box, days, windows, blocks, plans) {
     }
     // Give overlapping display blocks separate lanes, including closely spaced short sessions.
     events.sort((a, b) => a.top - b.top || b.height - a.height);
+    // When only the minimum height makes two blocks touch, the later one moves down instead of being squeezed beside it.
+    for (let n = 1; n < events.length; n++) {
+      const [before, event] = [events[n - 1], events[n]];
+      if (event.realTop >= before.realBottom - 0.5 && event.top < before.bottom) {
+        const shift = before.bottom - event.top;
+        event.top += shift;
+        event.bottom += shift;
+      }
+    }
     for (let first = 0; first < events.length;) {
       const lanes = [];
       let end = first;
@@ -1957,7 +2036,12 @@ function appearanceHtml() {
   const color = (key, label) => `<div class="setting"><div class="what"><b>${label}</b></div>
     <div class="control"><input type="color" data-look="${key}" value="${current[key]}" aria-label="${label}"></div></div>`;
   const line = (label, control) => `<div class="setting"><div class="what"><b>${label}</b></div><div class="control">${control}</div></div>`;
-  return `<div class="look-grid">${Object.entries(THEMES).map(([name, t]) => `<button type="button" class="look-card ${name === s.theme ? "on" : ""}"
+  const brand = line("App name", `<input class="field brand-name" data-brand="name" value="${esc(appName())}" maxlength="60" aria-label="App name">`)
+    + line("App icon", `<img class="brand-icon" src="${esc(s.app_icon || DEFAULT_ICON.mark)}" alt="Current icon" width="38" height="38">
+      <button type="button" class="btn" data-brand-icon>Choose image</button>
+      ${s.app_icon ? '<button type="button" class="btn" data-brand-reset>Original icon</button>' : ""}
+      <input type="file" accept="image/*" data-brand-file hidden>`);
+  return `${brand}<div class="look-grid">${Object.entries(THEMES).map(([name, t]) => `<button type="button" class="look-card ${name === s.theme ? "on" : ""}"
       data-template="${name}" style="background:${t.bg};color:${t.ink};font-family:${FONTS[t.font]}">${name}
       <div class="chips"><span style="background:${t.focus}"></span><span style="background:${t.break}"></span><span style="background:${t.panel}"></span></div></button>`).join("")}</div>
     ${line("Text size", select("size", SIZES))}${line("Font", select("font", FONTS))}${line("Timer digits", select("digits", DIGITS))}
@@ -1977,12 +2061,22 @@ function bindAppearance(form) {
       settings().look = {};
     } else if (e.target.closest("[data-reset-look]")) {
       settings().look = {};
+    } else if (e.target.closest("[data-brand-icon]")) {
+      section.querySelector("[data-brand-file]").click();
+      return;
+    } else if (e.target.closest("[data-brand-reset]")) {
+      delete settings().app_icon;
+      setNotice("The original icon is back.");
     } else return;
     timer.save();
     applyTheme();
     section.innerHTML = `<h2>Appearance</h2>${appearanceHtml()}`;
   });
   section.addEventListener("input", (e) => {
+    if (e.target.dataset.brand === "name") {
+      settings().app_name = e.target.value.trim();
+      applyBrand();
+    }
     const key = e.target.dataset.look;
     if (key) {
       settings().look = { ...(settings().look ?? {}), [key]: e.target.value };
@@ -1993,6 +2087,37 @@ function bindAppearance(form) {
     const sleep = e.target.dataset.sleep;
     if (sleep) settings()[sleep] = Number(e.target.value);
     if (sleep || e.target.dataset.look) timer.save();
+    if (e.target.dataset.brand === "name") {
+      timer.save();
+      setNotice(`The app is now called ${appName()}.`);
+    }
+    if (e.target.matches("[data-brand-file]") && e.target.files[0]) {
+      iconFrom(e.target.files[0]).then((icon) => {
+        settings().app_icon = icon;
+        timer.save();
+        applyBrand();
+        section.innerHTML = `<h2>Appearance</h2>${appearanceHtml()}`;
+        setNotice("New icon saved.");
+      }, (error) => setNotice(`The icon was not changed: ${error.message}`));
+    }
+  });
+}
+
+function iconFrom(file) {
+  // Any picture becomes a square 192-pixel icon, cropped from its centre.
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      const size = 192;
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = size;
+      const side = Math.min(image.naturalWidth, image.naturalHeight);
+      canvas.getContext("2d").drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+      URL.revokeObjectURL(image.src);
+      resolve(canvas.toDataURL("image/png"));
+    };
+    image.onerror = () => reject(new Error("that file is not a picture this browser can open."));
+    image.src = URL.createObjectURL(file);
   });
 }
 
