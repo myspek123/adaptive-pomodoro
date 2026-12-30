@@ -411,13 +411,13 @@ function tag(item, kind) {
   return `<span class="tag" style="--pill:${esc(item.color)}">${esc(name)}</span>`;
 }
 
-function picker(kind, field, selected, prefix = "") {
-  // A dropdown whose choices are small labels in each item's own color.
+function picker(kind, field, selected, prefix = "", short = false) {
+  // A dropdown whose choices are small labels in each item's own color. A short one shows a subcategory by its own name.
   const items = data()[kind];
   const chosen = items.find((item) => item.id === selected);
-  return `<div class="picker" id="${prefix}${field}" data-field="${field}" data-kind="${kind}" data-value="${esc(selected ?? "")}">
+  return `<div class="picker" id="${prefix}${field}" data-field="${field}" data-kind="${kind}" data-value="${esc(selected ?? "")}" ${short ? "data-short" : ""}>
     <button type="button" class="field picker-button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="${prefix}${field}-label">
-      <span class="picker-value">${chosen ? tag(chosen, kind) : ""}</span><span class="chevron" aria-hidden="true"></span></button>
+      <span class="picker-value">${chosen ? tag(chosen, short ? null : kind) : ""}</span><span class="chevron" aria-hidden="true"></span></button>
     <div class="picker-list" role="listbox" aria-labelledby="${prefix}${field}-label" hidden>${items.map((item) =>
       `<button type="button" class="picker-option ${item.parent ? "child" : ""}" role="option" data-pick="${esc(item.id)}" aria-selected="${item.id === selected}">${tag(item)}</button>`).join("")
       || '<span class="muted">Add some in Settings → Subjects & categories</span>'}</div></div>`;
@@ -435,7 +435,7 @@ function bindPickers(container, onPick = () => {}) {
       const value = option.getAttribute("aria-selected") === "true" ? "" : option.dataset.pick;
       box.dataset.value = value;
       const item = data()[box.dataset.kind].find((i) => i.id === value);
-      button.querySelector(".picker-value").innerHTML = item ? tag(item, box.dataset.kind) : "";
+      button.querySelector(".picker-value").innerHTML = item ? tag(item, "short" in box.dataset ? null : box.dataset.kind) : "";
       list.querySelectorAll("[data-pick]").forEach((o) => o.setAttribute("aria-selected", String(o.dataset.pick === value)));
       openPicker(null);
       button.focus();
@@ -452,14 +452,17 @@ function openPicker(box) {
     other.querySelector(".picker-button").setAttribute("aria-expanded", String(open));
     if (open) {
       // Near the bottom of the screen the list opens upwards, so it never runs off the screen.
-      list.classList.remove("up");
+      list.classList.remove("up", "cols", "flip-x");
       const below = window.innerHeight - other.getBoundingClientRect().bottom;
       const above = other.getBoundingClientRect().top;
-      // In a pop-up the page cannot scroll, so a list that does not fit below always opens towards the larger space.
+      // In a pop-up the page cannot scroll, so a list that does not fit opens towards the larger space,
+      // and a list too long for that space is laid out in two columns.
       const inPopup = Boolean(other.closest("dialog"));
+      if (inPopup && list.offsetHeight + 16 > Math.max(above, below)) list.classList.add("cols");
       if (list.offsetHeight + 16 > below && above > below && (inPopup || list.offsetHeight + 16 <= above)) list.classList.add("up");
       // On the page, a list that fits neither way scrolls the page just enough to show it.
       else if (list.offsetHeight + 16 > below && !inPopup) list.scrollIntoView({ block: "nearest" });
+      if (list.getBoundingClientRect().right > window.innerWidth - 8) list.classList.add("flip-x");
     }
   }
 }
@@ -515,7 +518,7 @@ function openSwitch() {
   const set = (box, value) => {
     box.dataset.value = value;
     const item = data()[box.dataset.kind].find((i) => i.id === value);
-    box.querySelector(".picker-value").innerHTML = item ? tag(item, box.dataset.kind) : "";
+    box.querySelector(".picker-value").innerHTML = item ? tag(item, "short" in box.dataset ? null : box.dataset.kind) : "";
   };
   const input = form.querySelector("#sw-task");
   suggestTasks(input, form.querySelector("#sw-suggest"), () => form.querySelector("#sw-subject").dataset.value, (t) => {
@@ -647,7 +650,7 @@ function weekGroups(days) {
   const weeks = new Map();
   for (const [day, rows] of days) weeks.set(weekStart(day), [...(weeks.get(weekStart(day)) ?? []), [day, rows]]);
   return [...weeks].map(([monday, list]) => `<details class="history-week">
-    <summary><span class="week-dates"><span>${longDate(monday)}</span> <span class="to">to</span> <span>${longDate(addDays(monday, 6))}</span></span>
+    <summary><span>${longDate(monday)} – ${longDate(addDays(monday, 6))}</span>
       <b>${focusText(list.reduce((sum, [, rows]) => sum + workOf(rows), 0))}</b></summary>
     ${dayGroups(list)}</details>`).join("");
 }
@@ -673,10 +676,16 @@ function dayGroups(days) {
     <span>${focusText(workOf(rows))}</span></h3>${rows.map(sessionCard).join("")}`).join("");
 }
 
+function foldAway(box) {
+  // Closes smoothly, then leaves the page.
+  box.classList.add("closing");
+  setTimeout(() => box.remove(), matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 280);
+}
+
 function showSubjectSessions(card, first, last) {
   // Month, Activities: every work block of one subject this month opens under it; double-click again closes it.
   const open = card.nextElementSibling?.classList.contains("subject-sessions");
-  card.parentElement.querySelectorAll(".subject-sessions").forEach((box) => box.remove());
+  card.parentElement.querySelectorAll(".subject-sessions").forEach(foldAway);
   if (open) return;
   const subject = card.dataset.activity;
   const counts = (row) => (partsOf(row).length ? partsOf(row).some((p) => (p.subject ?? "") === subject) : (row.subject ?? "") === subject);
@@ -920,7 +929,7 @@ function subtaskRow(s) {
   const key = uid().slice(0, 8);
   return `<div class="sub-row" data-sub-id="${esc(s.id ?? "")}"><input type="checkbox" class="switch" ${s.done ? "checked" : ""} aria-label="Done">
     <input class="field sub-name" value="${esc(s.name ?? "")}" aria-label="Subtask name">
-    ${picker("subjects", "subject", s.subject ?? "", `s${key}-`)}${picker("categories", "category", s.category ?? "", `s${key}-`)}
+    ${picker("subjects", "subject", s.subject ?? "", `s${key}-`, true)}${picker("categories", "category", s.category ?? "", `s${key}-`, true)}
     ${dateField(`s${key}-due`, "", s.due ?? "", "Subtask due date")}
     <button type="button" class="btn icon" data-remove-sub title="Delete subtask" aria-label="Delete subtask">🗑️</button></div>`;
 }
@@ -983,9 +992,8 @@ function openCalendar(field) {
     const day = e.target.closest("[data-pick-day]")?.dataset.pickDay;
     if (day) {
       field.value = fullDate(day);
-      field.dispatchEvent(new Event("input", { bubbles: true }));
       closeCalendar();
-      field.focus();
+      field.dispatchEvent(new Event("input", { bubbles: true }));
     }
   });
   pop.addEventListener("change", (e) => {

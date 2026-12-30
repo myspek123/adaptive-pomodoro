@@ -407,3 +407,12 @@ test("after overtime the balance is the overtime below zero, whatever was left b
   env.timer.command("END BREAK");
   assert.equal(env.timer.balanceSeconds("short"), -90);
 });
+
+test("same due date: the category higher in the list first, then names in alphabetical order", async () => {
+  const { sortTasks } = await import("../tasks.js");
+  const rank = (id) => ["summative", "homework", "project"].indexOf(id);
+  const t = (name, category, due = "2027-01-04") => ({ name, category, due });
+  const order = sortTasks([t("Zebra", "project"), t("Lesson 10", "homework"), t("lesson 9", "homework"), t("Apple", "project"),
+    t("Essay", "summative"), t("Early", "project", "2027-01-03")], rank).map((x) => x.name);
+  assert.deepEqual(order, ["Early", "Essay", "lesson 9", "Lesson 10", "Apple", "Zebra"]);
+});

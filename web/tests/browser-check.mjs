@@ -243,12 +243,13 @@ check(await run(`(() => { const months = document.querySelectorAll("#list .histo
     && /^[A-Z][a-z]+day, [A-Z][a-z]+ \\d{1,2}, \\d{4}/.test(first.querySelector(".history-day").textContent.trim())
     && first.querySelectorAll(".history-day").length >= 3; })()`), "Settings History is grouped by month and day, each with its work time");
 check(await run(`(() => { const week = document.querySelector("#list .history-month[open] .history-week");
-  return week && !week.open && /^[A-Z][a-z]+ \\d{1,2}, \\d{4}\\s+to\\s+[A-Z][a-z]+ \\d{1,2}, \\d{4}/.test(week.querySelector("summary").textContent.trim())
+  return week && !week.open && /^[A-Z][a-z]+ \\d{1,2}, \\d{4} – [A-Z][a-z]+ \\d{1,2}, \\d{4}/.test(week.querySelector("summary").textContent.trim())
     && !week.querySelector(".history-day").checkVisibility()
     && week.getBoundingClientRect().left > week.closest(".history-month").getBoundingClientRect().left + 20; })()`),
   "each month lists its weeks, Monday to Sunday, as folded indented rows");
 await shot("13a-history-weeks");
 await run(`document.querySelector("#list .history-month[open] .history-week summary").click()`);
+await sleep(450);
 check(await run(`(() => { const week = document.querySelector("#list .history-month[open] .history-week");
   return week.open && week.querySelector(".card").checkVisibility(); })()`), "clicking a week shows its history");
 await shot("13-history");
@@ -410,6 +411,7 @@ check(await run(`(() => { const card = document.querySelector("[data-activity]")
   "double-clicking a subject in Activities opens every time it was worked on this month");
 await shot("14-month-activity");
 await run(`document.querySelector("[data-activity] .grow").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+await sleep(450);
 check(await run(`!document.querySelector(".subject-sessions")`), "double-clicking it again closes the list");
 await run(`document.querySelector('[data-plan]').click()`);
 check(await run(`document.querySelector("#f-start").value === "09:00" && document.querySelector("#f-end").value === "10:00"`),
@@ -625,6 +627,10 @@ await shot("15-add-subtask");
 check(await run(`(() => { const button = document.querySelector("dialog .sub-row .picker-button"); button.click();
   const r = button.parentElement.querySelector(".picker-list").getBoundingClientRect(); const ok = r.top >= 0 && r.bottom <= innerHeight;
   button.click(); return ok; })()`), "a subtask's dropdown opens fully on screen");
+await run(`{ const box = document.querySelector('dialog .sub-row [data-field="category"]'); box.querySelector(".picker-button").click();
+  const child = pomodoro.timer.data.categories.find((c) => c.parent); box.querySelector('[data-pick="' + child.id + '"]').click(); window.__child = child.name; }`);
+check(await run(`document.querySelector('dialog .sub-row [data-field="category"] .picker-value').textContent === window.__child`),
+  "a subtask's category shows a subcategory by its own name only");
 await run(`window.__due = document.querySelector("#f-due").value; document.querySelector("#f-due").click()`);
 check(await run(`(() => { const cal = document.querySelector(".mini-cal"); if (!cal) return false;
   const bg = (sel) => getComputedStyle(cal.querySelector(sel)).backgroundColor;
@@ -632,6 +638,7 @@ check(await run(`(() => { const cal = document.querySelector(".mini-cal"); if (!
   return bg(".mc-day.weekend") !== bg(".mc-day:not(.weekend)") && bg(".mc-dow") !== bg(".mc-day:not(.weekend)")
     && cal.querySelectorAll(".mc-dow").length === 7 && r.bottom <= innerHeight && r.top >= 0; })()`),
   "clicking the due date opens the small calendar, with weekends and the day names shaded");
+await sleep(400);
 await shot("16-calendar");
 await run(`{ const m = document.querySelector(".mc-month").value; document.querySelector('.mini-cal [data-mc-move="1"]').click(); window.__moved = document.querySelector(".mc-month").value !== m; }`);
 check(await run(`window.__moved`), "the arrows move the small calendar to the next month");

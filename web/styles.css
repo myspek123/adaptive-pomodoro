@@ -449,5 +449,50 @@ dialog:has(.sub-list) { width: min(1000px, 96vw); }
 .mc-today:hover { background: var(--line); }
 /* History weeks: the two dates set apart so they read easily. */
 .history-week > summary { padding: 12px 18px; font-weight: 500; font-size: 16px; }
-.week-dates { display: inline-flex; align-items: baseline; gap: 14px; }
-.week-dates .to { color: var(--muted); font-size: 14px; }
+/* Dropdowns: compact choices; a long list in a pop-up uses two columns and stays inside the window. */
+.picker-option { min-height: 30px; padding: 3px 6px; }
+.picker-option.child { padding-left: 22px; }
+.picker-list .tag { padding: 2px 8px; }
+.picker-list.cols { display: grid; grid-template-columns: repeat(2, max-content); min-width: 100%; width: max-content; column-gap: 8px; }
+.picker-list.flip-x { left: auto; right: 0; }
+/* Small calendar: Saturday and Sunday form one merged, darker band. */
+.mc-grid { gap: 0; row-gap: 2px; }
+.mc-dow { border-radius: 0 !important; }
+.mc-dow:first-child { border-radius: 6px 0 0 6px !important; }
+.mc-dow.weekend { background: color-mix(in srgb, var(--ink) 30%, var(--panel)); }
+.mc-dow:nth-child(7) { border-radius: 0 6px 6px 0 !important; }
+.mc-day { border-radius: 0; margin: 0 1px; }
+.mc-day.weekend { margin: 0; background: color-mix(in srgb, var(--ink) 14%, var(--panel)); color: var(--ink); font-weight: 700; }
+.mc-grid > .mc-day.weekend:nth-child(7n + 6) { border-radius: 6px 0 0 6px; }
+.mc-grid > .mc-day.weekend:nth-child(7n) { border-radius: 0 6px 6px 0; }
+.mc-day:not(.weekend) { border-radius: 6px; }
+.mc-day.outside.weekend { opacity: .75; }
+/* Done tasks are not crossed out. */
+.task-row.done .task-name, .subtask-row.done .task-name { text-decoration: none; }
+/* Smooth opening and closing for everything that unfolds on the page (pop-up windows excepted). */
+:root { interpolate-size: allow-keywords; }
+details::details-content { block-size: 0; overflow-y: clip;
+  transition: block-size .3s ease, content-visibility .3s allow-discrete; }
+details[open]::details-content { block-size: auto; }
+.picker-list, .suggest-list, .mini-cal { transition: opacity .18s ease, transform .18s ease; }
+@starting-style {
+  .picker-list, .suggest-list, .mini-cal { opacity: 0; transform: translateY(-6px); }
+  .picker-list.up, .mini-cal.up { transform: translateY(6px); }
+}
+@keyframes unfold { from { block-size: 0; opacity: 0; } to { block-size: auto; opacity: 1; } }
+@keyframes fold { from { block-size: auto; opacity: 1; } to { block-size: 0; opacity: 0; } }
+.subject-sessions { overflow: clip; animation: unfold .3s ease; }
+.subject-sessions.closing { animation: fold .28s ease forwards; }
+.sub-row { animation: unfold .25s ease; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, details::details-content { animation: none !important; transition: none !important; }
+}
+/* The weekend band runs unbroken from the day names to the last week. */
+.mc-grid { row-gap: 0; }
+.mc-grid > .mc-day.weekend:nth-child(7n + 6), .mc-grid > .mc-day.weekend:nth-child(7n) { border-radius: 0; }
+.mc-grid > .mc-day.weekend:nth-last-child(2) { border-radius: 0 0 0 6px; }
+.mc-grid > .mc-day.weekend:last-child { border-radius: 0 0 6px 0; }
+.mc-dow { margin-bottom: 0; }
+.mc-dow:not(.weekend) { margin-bottom: 2px; }
+.mc-day:not(.weekend) { margin-block: 1px; }
+.mc-grid > .mc-day.weekend { height: auto; min-height: 36px; align-self: stretch; }

@@ -70,7 +70,7 @@ export function notionTasks(text) {
 export function sortTasks(tasks, rankOf) {
   // Closest due date first; on the same day, the type higher in the categories list comes first.
   return [...tasks].sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999")
-    || rankOf(a.category) - rankOf(b.category) || a.name.localeCompare(b.name));
+    || rankOf(a.category) - rankOf(b.category) || a.name.localeCompare(b.name, "en", { numeric: true, sensitivity: "base" }));
 }
 
 export function dueLabel(iso, todayIso) {
