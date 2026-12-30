@@ -506,3 +506,6 @@ details[open]::details-content { block-size: auto; }
 .mini-cal.flip-x { left: auto; right: 0; }
 /* The page keeps its scroll bar space while a pop-up is open, so nothing shifts sideways. */
 html { scrollbar-gutter: stable; }
+/* The scroll bar uses the theme colors, and while a pop-up is open its strip darkens with the page. */
+html { scrollbar-color: color-mix(in srgb, var(--ink) 30%, var(--bg)) var(--bg); }
+html.modal-open { background: color-mix(in srgb, #000 55%, var(--bg)); scrollbar-color: transparent color-mix(in srgb, #000 55%, var(--bg)); }
