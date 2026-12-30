@@ -4,6 +4,7 @@ import {
 } from "./analysis.js";
 import { ALERT_TONES, alertPreferences, BEEP_SPEEDS, COLORS, normalize, Timer, uid } from "./model.js";
 import { playAlert, unlockAudio } from "./sound.js";
+import { DEVICE_SETTINGS, merge, restoreMine, stampAll, stampChanges, startTracking } from "./sync.js";
 import { dueLabel, longDate, notionTasks, sortTasks, taskGroups, TYPE_COLORS, TYPE_ORDER } from "./tasks.js";
 
 const KEY = "adaptive-pomodoro";
@@ -43,9 +44,22 @@ const LOOK_KEYS = ["bg", "panel", "line", "ink", "muted", "focus", "break", "pau
 const PAGES = ["Timer", "Tasks", "Calendar", "Settings"];
 const PRIMARY = ["START FOCUS", "PAUSE", "RESUME", "START BREAK"];
 
+// Every save notes which items changed (for the Google Sheet merge) and asks for a sync a few seconds later.
+let tracking = null;
+let saves = 0;
+// Sync settings stay on this device: the Sheet's web address, the key and when it last synced.
+const SYNC_STORE = "adaptive-pomodoro-sync";
+const syncState = { busy: false, again: false, error: "", replaced: [] };
+const syncWaiting = { timer: null };
+const syncConfig = () => JSON.parse(localStorage.getItem(SYNC_STORE) || "null");
 const store = {
   load: () => JSON.parse(localStorage.getItem(KEY) || "{}"),
-  save: (data) => localStorage.setItem(KEY, JSON.stringify(data)),
+  save: (data) => {
+    if (tracking) tracking = stampChanges(data, tracking, Date.now() / 1000);
+    saves++;
+    localStorage.setItem(KEY, JSON.stringify(data));
+    scheduleSync();
+  },
 };
 const savedPage = sessionStorage.getItem("page");
 const savedSettingsTool = ["History", "Insights", "Data"].find((page) => page === savedPage);
@@ -56,6 +70,7 @@ const ui = {
 const main = document.getElementById("main");
 const dialog = document.getElementById("dialog");
 const timer = new Timer(store, { notify, sound });
+tracking = startTracking(timer.data);
 
 const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const pad = (n) => String(n).padStart(2, "0");
@@ -658,6 +673,8 @@ async function keepAwake() {
 document.addEventListener("visibilitychange", () => {
   pulse();
   keepAwake();
+  // Leaving the app sends waiting changes at once; coming back fetches changes from other devices.
+  if (document.visibilityState === "hidden" ? syncWaiting.timer : true) syncNow();
 });
 
 // ---------- history ----------
@@ -2153,8 +2170,19 @@ function listPanel(kind) {
       || `<p class="muted">No ${title.toLowerCase()} yet.</p>`}</div></section>`;
 }
 
+function syncCard() {
+  const cfg = syncConfig();
+  return `<div class="card sync-card"><div class="grow"><div class="title">Google Sheet sync</div>
+      <div class="muted" id="sync-status">${esc(syncStatusText())}</div>
+      ${cfg ? "" : `<div class="sync-fields">
+        <label for="sync-url">Web address</label><input class="field" id="sync-url" autocomplete="off" spellcheck="false">
+        <label for="sync-key">Key</label><input class="field" id="sync-key" type="password" autocomplete="off"></div>`}</div>
+    ${cfg ? '<button class="btn" id="sync-now">Sync now</button><button class="btn" id="sync-off">Disconnect</button>'
+      : '<button class="btn primary" id="sync-on">Connect</button>'}</div>`;
+}
+
 function dataView(target) {
-  target.innerHTML = `<h2>Data</h2>
+  target.innerHTML = `<h2>Data</h2>${syncCard()}
     <div class="card"><div class="grow"><div class="title">Session spreadsheet</div><div class="muted">CSV file of every work session</div></div>
       <button class="btn" id="csv">Export sessions</button></div>
     <div class="card"><div class="grow"><div class="title">Backup</div><div class="muted">Sessions, schedule and settings in one file</div></div>
@@ -2164,6 +2192,25 @@ function dataView(target) {
     <div class="card"><div class="grow"><div class="title">Import from Notion</div><div class="muted">Adds tasks from a Notion database CSV export</div></div>
       <button class="btn" id="import-notion">Choose CSV</button><input type="file" id="notion-file" accept=".csv" hidden></div>
 `;
+  target.querySelector("#sync-on")?.addEventListener("click", () => {
+    const url = target.querySelector("#sync-url").value.trim();
+    const key = target.querySelector("#sync-key").value.trim();
+    const problems = [];
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) problems.push("Web address: paste the address that ends in /exec.");
+    if (key.length < 16) problems.push("Key: paste the whole key.");
+    if (problems.length) return setNotice(problems.join(" "));
+    localStorage.setItem(SYNC_STORE, JSON.stringify({ url, key, lastSync: 0 }));
+    syncState.error = "";
+    dataView(target);
+    syncNow();
+  });
+  target.querySelector("#sync-now")?.addEventListener("click", () => syncNow());
+  target.querySelector("#sync-off")?.addEventListener("click", async () => {
+    if (!(await askConfirm("Stop syncing on this device? The data on this device and in the Google Sheet stays.", "Disconnect"))) return;
+    localStorage.removeItem(SYNC_STORE);
+    setNotice("This device no longer syncs with the Google Sheet.");
+    dataView(target);
+  });
   const notionFile = target.querySelector("#notion-file");
   target.querySelector("#import-notion").onclick = () => notionFile.click();
   notionFile.onchange = async () => importNotion(await notionFile.files[0].text());
@@ -2186,6 +2233,8 @@ function dataView(target) {
       if (!(await askConfirm(`Replace the data on this device (${data().sessions.length} sessions) with this backup (${replacement.sessions.length} sessions)?`, "Replace"))) return;
       localStorage.setItem(`${KEY}-before-restore`, JSON.stringify(data()));
       timer.data = replacement;
+      // A restored backup is the newest version of everything, also for the Google Sheet.
+      tracking = stampAll(timer.data, Date.now() / 1000);
       timer.save();
       setNotice("Backup restored. The previous data is kept on this device as a recovery copy.");
       render();
@@ -2536,9 +2585,134 @@ function iconFrom(file) {
   });
 }
 
+// ---------- Google Sheet sync ----------
+
+
+function syncStatusText() {
+  // One line: when this device last synced, or why it could not.
+  const cfg = syncConfig();
+  if (!cfg) return "Not connected. Paste the web address and key from your Google Sheet set-up.";
+  if (syncState.busy) return "Syncing...";
+  if (syncState.error) return `Sync failed: ${syncState.error}`;
+  return cfg.lastSync ? `Last synced ${dateTimeText(cfg.lastSync)}` : "Connected. Waiting for the first sync.";
+}
+
+function paintSyncStatus() {
+  const line = document.getElementById("sync-status");
+  if (line) line.textContent = syncStatusText();
+}
+
+function scheduleSync() {
+  if (!syncConfig()) return;
+  clearTimeout(syncWaiting.timer);
+  syncWaiting.timer = setTimeout(syncNow, 6000);
+}
+
+async function callSheet(cfg, body) {
+  // Plain text keeps the browser from a pre-check that Google does not answer.
+  let response;
+  try {
+    response = await fetch(cfg.url, { method: "POST", redirect: "follow", headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ key: cfg.key, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...body }) });
+  } catch {
+    throw new Error("no internet connection, or Google did not answer. Changes are kept on this device and sent later.");
+  }
+  const text = await response.text();
+  let reply;
+  try { reply = JSON.parse(text); } catch {
+    throw new Error(/<html|<!doctype/i.test(text) ? "Google is waiting for the Sheet's owner to give the script permission." : "the Sheet sent an answer the app could not read.");
+  }
+  if (reply.error) throw new Error(reply.error);
+  return reply;
+}
+
+function withoutDeviceSettings(d) {
+  const copy = { ...d, settings: { ...(d.settings ?? {}) } };
+  DEVICE_SETTINGS.forEach((key) => delete copy.settings[key]);
+  return JSON.stringify(copy);
+}
+
+async function syncNow() {
+  const cfg = syncConfig();
+  if (!cfg) return;
+  if (syncState.busy) { syncState.again = true; return; }
+  clearTimeout(syncWaiting.timer);
+  syncWaiting.timer = null;
+  syncState.busy = true;
+  paintSyncStatus();
+  const failedBefore = Boolean(syncState.error);
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const savesAtStart = saves;
+      const pulled = await callSheet(cfg, { action: "pull" });
+      // A change made while the Sheet was answering is merged on the next round.
+      if (saves !== savesAtStart) continue;
+      const { merged, replaced } = pulled.data ? merge(timer.data, pulled.data, cfg.lastSync ?? 0) : { merged: timer.data, replaced: [] };
+      applyMerged(merged);
+      if (replaced.length) showReplaced(replaced);
+      if (pulled.data && withoutDeviceSettings(timer.data) === withoutDeviceSettings(pulled.data)) { finishSync(cfg); return; }
+      const pushed = await callSheet(cfg, { action: "push", base: pulled.rev, data: timer.data });
+      if (pushed.conflict) continue;
+      finishSync(cfg);
+      return;
+    }
+    throw new Error("another device kept changing the data. It will try again in a minute.");
+  } catch (error) {
+    syncState.error = error.message;
+    if (!failedBefore) setNotice(`Google Sheet sync failed: ${error.message}`);
+  } finally {
+    syncState.busy = false;
+    paintSyncStatus();
+    if (syncState.again) { syncState.again = false; syncNow(); }
+  }
+}
+
+function finishSync(cfg) {
+  syncState.error = "";
+  localStorage.setItem(SYNC_STORE, JSON.stringify({ ...cfg, lastSync: Date.now() / 1000 }));
+}
+
+function applyMerged(merged) {
+  // Changes from other devices replace this device's copy; the screen updates when nothing is being typed.
+  const next = normalize(merged);
+  if (JSON.stringify(next) === JSON.stringify(timer.data)) return;
+  timer.data = next;
+  tracking = startTracking(timer.data);
+  localStorage.setItem(KEY, JSON.stringify(timer.data));
+  if (dialog.open || document.activeElement?.matches("input, textarea, select")) ui.syncDirty = true;
+  else render();
+}
+
+function showReplaced(replaced) {
+  // A change made here that lost to a later change on another device: say so, and offer to keep it.
+  syncState.replaced = replaced;
+  const label = ({ kind, mine }) => mine?.name ?? mine?.task ?? { settings: "Settings", state: "The timer", order: "The order of subjects and categories",
+    rests: "Rest days" }[kind] ?? "An item";
+  let bar = document.getElementById("sync-banner");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "sync-banner";
+    bar.setAttribute("role", "status");
+    document.body.append(bar);
+  }
+  const names = [...new Set(replaced.map(label))];
+  bar.innerHTML = `<span>Replaced by a later change on another device: ${esc(names.slice(0, 3).join(", "))}${names.length > 3 ? ` and ${names.length - 3} more` : ""}</span>
+    <button class="btn small" data-keep-mine>Keep mine</button><button class="btn small" data-dismiss>Dismiss</button>`;
+  bar.onclick = (e) => {
+    if (e.target.closest("[data-keep-mine]")) {
+      restoreMine(timer.data, syncState.replaced, Date.now() / 1000);
+      timer.save();
+      setNotice("Your version is back.");
+      render();
+    }
+    if (e.target.closest("[data-keep-mine], [data-dismiss]")) bar.remove();
+  };
+}
+
 // ---------- loop ----------
 
 function pulse() {
+  if (ui.syncDirty && !dialog.open && !document.activeElement?.matches("input, textarea, select")) { ui.syncDirty = false; render(); }
   const before = data().sessions.length;
   timer.tick();
   if (ui.page === "Timer") {
@@ -2574,10 +2748,12 @@ document.addEventListener("keydown", (e) => {
 });
 window.addEventListener("storage", (e) => {
   // Another tab changed the data: load it so two tabs never overwrite each other.
-  if (e.key === KEY) { timer.data = normalize(store.load()); render(); }
+  if (e.key === KEY) { timer.data = normalize(store.load()); tracking = startTracking(timer.data); render(); }
 });
 
 render();
 keepAwake();
 setInterval(pulse, 250);
+syncNow();
+setInterval(() => { if (document.visibilityState === "visible") syncNow(); }, 60000);
 window.pomodoro = { timer, ui, render, navigate, openDay, importNotion };

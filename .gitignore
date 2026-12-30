@@ -6,3 +6,5 @@ __pycache__/
 *.spec
 *.pyc
 
+apps-script/Secret.js
+sync-connection.txt

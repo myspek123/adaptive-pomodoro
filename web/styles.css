@@ -541,3 +541,10 @@ html.modal-open { background: color-mix(in srgb, #000 55%, var(--bg)); scrollbar
 .insight .insight-value { font-size: 1.25rem; font-weight: 700; margin: 2px 0; }
 /* Two-finger sideways swipes move the calendar instead of the browser going back a page. */
 html { overscroll-behavior-x: none; }
+/* Google Sheet sync card and the notice when another device's later change replaced one made here. */
+.sync-card { align-items: flex-start; flex-wrap: wrap; }
+.sync-fields { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: 8px 12px; align-items: center; margin-top: 10px; }
+#sync-banner { position: fixed; left: 50%; top: 56px; transform: translateX(-50%); z-index: 70; display: flex; align-items: center; gap: 12px;
+  max-width: min(760px, 94vw); padding: 10px 14px; border-radius: var(--radius, 8px); background: var(--panel); border: 1px solid var(--line);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .2); font-size: max(14px, .875rem); }
+#sync-banner span { flex: 1; }
