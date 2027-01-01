@@ -349,6 +349,9 @@ check(await run(`document.querySelectorAll(".timeline .day-head").length`) === 7
 check(await run(`[...document.querySelectorAll(".timeline .block .t")].some((t) => t.textContent === "Quick review")
   && ![...document.querySelectorAll(".timeline .block .t")].some((t) => t.textContent.includes(" - "))`),
   "Week blocks show the task name, not the subject or category");
+check(await run(`[...document.querySelectorAll(".timeline .break-block")].every((b) => b.getBoundingClientRect().height >= 20 || b.textContent.trim() === "")
+  && [...document.querySelectorAll(".timeline .break-block.inner")].every((b) => b.getBoundingClientRect().height < b.parentElement.getBoundingClientRect().height)`),
+  "in Week, a short break is a thin band without text instead of covering the block");
 check(await run(`!document.querySelector("#cal-body .card, #cal-body h2")`),
   "Week view has no history list under the calendar");
 await shot("5-week");
@@ -668,6 +671,8 @@ check(await run(`(() => { const items = [...document.querySelectorAll("#suggest 
   return sub && (parent.textContent.includes("Bibliography") || parent.classList.contains("sub"))
     && parseFloat(getComputedStyle(sub.querySelector(".sg-name")).paddingLeft) >= 16; })()`),
   "What are you working on? lists subtasks indented under their task");
+check(await run(`[...document.querySelectorAll("#suggest .suggest-item.sub")].every((b) => !b.querySelector(".sg-subject .tag") && b.querySelector(".sg-type .tag"))`),
+  "a subtask in the list shows its name and category, not its subject");
 await shot("18-suggest-subtasks");
 await run(`[...document.querySelectorAll("#suggest .suggest-item.sub")].find((b) => b.textContent.includes("Outline")).click()`);
 check(await run(`document.querySelector("#task").value === "Outline" && pomodoro.timer.focusDraft.task_id.endsWith(":s2")`), "a subtask can be picked as the work");
@@ -709,6 +714,13 @@ check(await run(`(() => { const fam = [...document.querySelectorAll("[data-famil
   return !members.hidden && names.includes("History - HL") && names.includes("History - SL"); })()`),
   "one click on History shows the History - HL time and the History - SL time");
 await shot("19-activities-levels");
+await run(`(() => { const d = pomodoro.timer.data; const ph = d.subjects.find((x) => x.name === "Physics - HL/SL");
+  const at = (h) => { const x = new Date(); x.setHours(h, 0, 0, 0); return x.getTime() / 1000; };
+  d.sessions.push({ id: "ph-1", start: at(5), end: at(5) + 1200, actual: 1200, planned: 0, break_seconds: 0, pauses: [], breaks: [], status: "ended",
+    task: "Optics", subject: ph.id, category: "", notes: "" }); pomodoro.timer.save(); pomodoro.render(); })()`);
+check(await run(`(() => { const row = [...document.querySelectorAll("#cal-body [data-activity]")].find((r) => r.textContent.includes("Physics"));
+  return row && !row.hasAttribute("data-family") && row.querySelector(".tag").textContent === "Physics - HL/SL"; })()`),
+  "a subject with only one level keeps its own row and full name");
 await run(`(() => { const d = pomodoro.timer.data; const bib = d.tasks.find((t) => t.name === "Bibliography");
   d.tasks.push({ id: "exam", name: "Exam", subject: "", category: d.categories.find((c) => c.name === "Summative").id, due: bib.due, notes: "", done: false });
   pomodoro.timer.save(); pomodoro.ui.day = bib.due; document.querySelector('[data-span="Week"]').click(); })()`);

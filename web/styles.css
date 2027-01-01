@@ -572,3 +572,5 @@ html { overscroll-behavior-x: none; }
   .due-grid .due-count { text-align: center; }
 }
 @media (max-width: 760px) { .hint { display: none; } }
+/* A short break is a thin band at its real size, without text; hover shows its times. */
+.break-block.thin { padding: 0; border-radius: 2px; line-height: 0; }

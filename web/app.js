@@ -561,7 +561,7 @@ function suggestTasks(input, list, subjectOf, onPick, onType) {
       const subject = data().subjects.find((x) => x.id === t.subject);
       const category = data().categories.find((x) => x.id === t.category);
       return `<button type="button" class="suggest-item ${t.sub ? "sub" : ""}" data-task="${esc(t.id)}">
-        <span class="sg-subject">${subject ? tag(subject, "subjects") : ""}</span><span class="sg-name">${esc(t.name)}</span>
+        <span class="sg-subject">${subject && !t.sub ? tag(subject, "subjects") : ""}</span><span class="sg-name">${esc(t.name)}</span>
         <span class="sg-type">${category ? tag(category) : ""}</span></button>`;
     }).join("");
     list.hidden = !open.length;
@@ -1741,15 +1741,28 @@ function monthView() {
 
 const LEVEL = /\s*[-–:]?\s*\b(HL|SL)(\s*\/\s*(HL|SL))?\s*$/i;
 
+function levelFamily(id) {
+  // History - HL and History - SL show as one "History" only when at least two levels exist as subjects
+  // (or are grouped under one subject). A subject with a single level keeps its full name.
+  const subjects = data().subjects;
+  const baseOf = (x) => {
+    const top = x.parent ? subjects.find((y) => y.id === x.parent) ?? x : x;
+    return top.name.replace(LEVEL, "").trim() || top.name;
+  };
+  const subject = subjects.find((x) => x.id === id);
+  if (!subject) return null;
+  const base = baseOf(subject);
+  return subjects.filter((x) => baseOf(x).toLowerCase() === base.toLowerCase()).length >= 2 ? base : null;
+}
+
 function activityRows(bySubject, subjectRow) {
   // Month, Activities: a subject split into levels (as subgroups, or named "History - HL" and "History - SL")
   // shows as one combined subject; one click shows each level's time.
   const families = new Map();
   for (const [id, seconds] of bySubject) {
-    const subject = id ? subjectRow(id) : null;
-    const parent = subject?.parent ? data().subjects.find((x) => x.id === subject.parent) : null;
-    const base = id ? (parent ?? subject).name.replace(LEVEL, "").trim() || subject.name : "";
-    const key = base.toLowerCase();
+    const combined = id ? levelFamily(id) : null;
+    const base = combined ?? (id ? itemLabel("subjects", id) || subjectRow(id).name : "");
+    const key = combined ? `family:${combined.toLowerCase()}` : `subject:${id}`;
     const family = families.get(key) ?? { base, members: [], total: 0 };
     family.members.push([id, seconds]);
     family.total += seconds;
@@ -1967,9 +1980,10 @@ function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
         const top = yOf(block.start - begin);
         const when = `${hhmm(block.start)}–${hhmm(block.end)}`;
         const length = focusText(block.end - block.start);
-        addEvent(top, yOf(block.end - begin), 22, (left, w, top, height) =>
-          parts.push(`<div class="break-block" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
-          style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;background:${calmBreak(rowColor(row))};border-color:transparent;color:var(--ink)">Break ${length} · ${when}</div>`));
+        const room = days.length > 1 ? 6 : 22;
+        addEvent(top, yOf(block.end - begin), room, (left, w, top, height) =>
+          parts.push(`<div class="break-block ${height < 20 ? "thin" : ""}" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
+          style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;background:${calmBreak(rowColor(row))};border-color:transparent;color:var(--ink)">${height < 20 ? "" : `Break ${length} · ${when}`}</div>`));
         continue;
       }
       if (!sessions.has(row.id)) sessions.set(row.id, { row, start: block.start, end: block.end, inner: [] });
@@ -2008,10 +2022,14 @@ function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
         for (const b of inner) {
           const when = `${hhmm(b.start)}–${hhmm(b.end)}`;
           const length = focusText(b.end - b.start);
-          const top = Math.max(displayTop + (height < 40 ? 22 : 40), yOf(b.start - begin));
-          const bottom = Math.min(displayTop + height - 2, Math.max(yOf(b.end - begin), top + 22));
-          if (bottom - top >= 18) parts.push(`<div class="break-block inner" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
-            style="left:${left + 10}px;width:${w - 20}px;top:${top}px;height:${bottom - top}px;background:${calmBreak(cat.color)};border-color:transparent;color:var(--ink)">Break ${length} · ${when}</div>`);
+          // A break keeps its real size. Only a break tall enough for a line of text is labelled and kept clear of
+          // the block's title; a short one is a thin band at its real time (details in its tooltip).
+          const real = yOf(b.end - begin) - yOf(b.start - begin);
+          const roomy = real >= 20;
+          const top = roomy ? Math.max(displayTop + (height < 40 ? 22 : 40), yOf(b.start - begin)) : Math.max(displayTop + 2, yOf(b.start - begin));
+          const bottom = Math.min(displayTop + height - 2, Math.max(yOf(b.end - begin), top + 4));
+          if (bottom - top >= 3) parts.push(`<div class="break-block inner ${bottom - top < 20 ? "thin" : ""}" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
+            style="left:${left + 6}px;width:${w - 12}px;top:${top}px;height:${bottom - top}px;background:${calmBreak(cat.color)};border-color:transparent;color:var(--ink)">${bottom - top < 20 ? "" : `Break ${length} · ${when}`}</div>`);
         }
       });
     }
@@ -2137,8 +2155,7 @@ function insightsView(target) {
     const pieces = partsOf(row).length ? partsOf(row).map((p) => [p.subject ?? "", p.work * seconds / (row.actual || 1)]) : [[row.subject ?? "", seconds]];
     for (const [id, value] of pieces) {
       const subject = data().subjects.find((x) => x.id === id);
-      const top = subject?.parent ? data().subjects.find((x) => x.id === subject.parent) ?? subject : subject;
-      const name = top ? top.name.replace(LEVEL, "").trim() || top.name : "No subject";
+      const name = subject ? levelFamily(id) ?? itemLabel("subjects", id) : "No subject";
       bySubject.set(name, (bySubject.get(name) ?? 0) + value);
     }
   }
