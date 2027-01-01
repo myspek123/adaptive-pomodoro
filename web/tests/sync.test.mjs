@@ -121,3 +121,23 @@ test("a restored backup becomes the newest version of everything", () => {
   stampAll(restored, 6000);
   assert.equal(merge(restored, sheet).merged.tasks[0].name, "From backup");
 });
+
+test("a device joining for the first time does not double the same subjects, tasks or sessions", async () => {
+  const { dedupeFirstSync } = await import("../sync.js");
+  const sheet = normalize({ subjects: [{ id: "h1", name: "History - HL", color: "#aaa" }],
+    tasks: [{ id: "a", name: "Paper 2", due: "2027-01-04", subject: "h1", done: false }],
+    sessions: [{ id: "s1", start: 1000, end: 2000, actual: 1000, pauses: [], breaks: [], subject: "h1" }] });
+  startTracking(sheet);
+  const phone = normalize({ subjects: [{ id: "p1", name: "history - hl", color: "#bbb" }, { id: "p2", name: "Maths", color: "#ccc" }],
+    tasks: [{ id: "b", name: "Paper 2", due: "2027-01-04", subject: "p1", done: false }, { id: "c", name: "Quiz", due: "", subject: "p2", done: false }],
+    sessions: [{ id: "s9", start: 1010, end: 2000, actual: 990, pauses: [], breaks: [], subject: "p1" },
+      { id: "s8", start: 5000, end: 6000, actual: 1000, pauses: [], breaks: [], subject: "p1" }] });
+  startTracking(phone);
+  const { removed } = dedupeFirstSync(phone, sheet);
+  const { merged } = merge(phone, sheet);
+  assert.equal(removed, 3);
+  assert.deepEqual(merged.subjects.map((x) => x.name).sort(), ["History - HL", "Maths"]);
+  assert.deepEqual(merged.tasks.map((t) => t.name).sort(), ["Paper 2", "Quiz"]);
+  assert.deepEqual(merged.sessions.map((r) => r.id), ["s1", "s8"]);
+  assert.equal(merged.sessions.find((r) => r.id === "s8").subject, "h1");
+});

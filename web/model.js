@@ -180,7 +180,8 @@ export class Timer {
     const pool = s.brk.kind === "short" ? "credit" : "long_credit";
     // The work clock stood still during the break. After overtime the balance is exactly the
     // overtime below zero, whatever it was before; more work earns it back.
-    if (overtime > 0) this.data[pool] = -overtime * s.brk.ratio;
+    // A long break that runs over pushes the next long break back by exactly the time it ran over.
+    if (overtime > 0) this.data[pool] = s.brk.kind === "long" ? -overtime : -overtime * s.brk.ratio;
     else this.data[pool] -= used * s.brk.ratio;
     if (used) (s.breaks ??= []).push([s.brk.start, at]);
     delete s.brk;

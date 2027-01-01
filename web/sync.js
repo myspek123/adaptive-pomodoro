@@ -156,3 +156,50 @@ export function restoreMine(data, replaced, now) {
   data.sessions?.sort((a, b) => a.start - b.start);
   return now;
 }
+
+export function dedupeFirstSync(local, remote) {
+  // A device joining for the first time may hold its own copies of the same things (the same Notion import,
+  // subjects typed again). Those copies are matched to the Sheet's and dropped, so nothing appears twice:
+  // subjects and categories by name, tasks by name, due date and subject, sessions by start time.
+  if (!remote) return { removed: 0 };
+  const norm = (text) => String(text ?? "").trim().toLowerCase();
+  const remap = { subjects: {}, categories: {} };
+  let removed = 0;
+  for (const kind of ["subjects", "categories"]) {
+    const byName = new Map((remote[kind] ?? []).map((item) => [norm(item.name), item.id]));
+    local[kind] = (local[kind] ?? []).filter((item) => {
+      const match = byName.get(norm(item.name));
+      if (match === undefined || match === item.id) return true;
+      remap[kind][item.id] = match;
+      removed++;
+      return false;
+    });
+  }
+  const field = { subject: "subjects", category: "categories" };
+  const fix = (item) => {
+    for (const [key, kind] of Object.entries(field)) if (item[key] in remap[kind]) item[key] = remap[kind][item[key]];
+  };
+  for (const kind of ["subjects", "categories"]) (local[kind] ?? []).forEach((item) => { if (item.parent in remap[kind]) item.parent = remap[kind][item.parent]; });
+  for (const kind of ["tasks", "sessions", "plans"]) {
+    for (const item of local[kind] ?? []) {
+      fix(item);
+      (item.parts ?? []).forEach(fix);
+      (item.subtasks ?? []).forEach(fix);
+    }
+  }
+  for (const key of Object.keys(local.focus_draft ?? {})) if (key in field) fix(local.focus_draft);
+  const remoteTasks = new Set((remote.tasks ?? []).map((t) => `${norm(t.name)}|${t.due ?? ""}|${t.subject ?? ""}`));
+  const remoteTaskIds = new Set((remote.tasks ?? []).map((t) => t.id));
+  local.tasks = (local.tasks ?? []).filter((t) => {
+    const same = !remoteTaskIds.has(t.id) && remoteTasks.has(`${norm(t.name)}|${t.due ?? ""}|${t.subject ?? ""}`);
+    if (same) removed++;
+    return !same;
+  });
+  const remoteStarts = (remote.sessions ?? []).map((r) => [r.id, r.start]);
+  local.sessions = (local.sessions ?? []).filter((r) => {
+    const same = remoteStarts.some(([id, start]) => id !== r.id && Math.abs(start - r.start) < 60);
+    if (same) removed++;
+    return !same;
+  });
+  return { removed };
+}

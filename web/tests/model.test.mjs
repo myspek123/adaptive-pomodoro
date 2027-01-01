@@ -294,7 +294,13 @@ test("after any break, the break time shown when it ends is the break time you g
       const work = env.timer.elapsed();
       env.advance(rand(1, Math.floor(planned * 2) + 120));
       const shown = env.timer.balanceSeconds(kind);
+      const over = Math.max(0, -shown);
       env.timer.command("END BREAK");
+      if (kind === "long" && over > 0) {
+        // After a long break that ran over, the wait for the next one is the usual wait plus the overtime.
+        assert.ok(Math.abs(env.timer.longWorkLeft() - (env.timer.settings.long_after * 60 + over)) <= 1, `run ${run}: long wait ${env.timer.longWorkLeft()}`);
+        continue;
+      }
       assert.ok(Math.abs(env.timer.balanceSeconds(kind) - shown) <= 1, `run ${run}: ${shown} shown, ${env.timer.balanceSeconds(kind)} after`);
       assert.ok(env.timer.balanceSeconds(kind) <= before, `run ${run}: more break time after the break than before`);
       assert.equal(env.timer.elapsed(), work);
@@ -443,4 +449,14 @@ test("same due date: the category higher in the list first, then names in alphab
   const order = sortTasks([t("Zebra", "project"), t("Lesson 10", "homework"), t("lesson 9", "homework"), t("Apple", "project"),
     t("Essay", "summative"), t("Early", "project", "2027-01-03")], rank).map((x) => x.name);
   assert.deepEqual(order, ["Early", "Essay", "lesson 9", "Lesson 10", "Apple", "Zebra"]);
+});
+
+test("a long break that runs 5 minutes over delays the next long break by exactly 5 minutes", () => {
+  const env = setup();
+  env.timer.command("START FOCUS");
+  env.advance(90 * 60);
+  assert.ok(env.timer.command("TAKE LONG BREAK"));
+  env.advance(env.timer.remaining() + 300);
+  env.timer.command("END BREAK");
+  assert.equal(Math.round(env.timer.longWorkLeft()), env.timer.settings.long_after * 60 + 300);
 });

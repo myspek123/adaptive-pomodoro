@@ -89,14 +89,25 @@ await pc.run(`document.querySelector('[data-page="Settings"]').click(); document
 await sleep(300);
 check(await pc.run(`/^Last synced \\d{2}\\/\\d{2}\\/\\d{4} \\d{2}:\\d{2}$/.test(document.querySelector("#sync-status").textContent)`), "Settings, Data says when it last synced");
 await pc.shot("sync-1-connected");
+await pc.run(`document.querySelector("#sync-qr").click()`);
+check(await pc.run(`!document.querySelector("#sync-qr-box").hidden && document.querySelector("#sync-qr-box svg") !== null`),
+  "Connect a phone shows a QR code");
+await pc.shot("sync-1b-qr");
+await pc.run(`document.querySelector("#sync-qr").click()`);
 
-// The phone starts empty and connects: it gets the PC's data, and its own starting data never overwrites it.
-await phone.run(`sessionStorage.setItem("page", "Data"); location.reload()`);
+// The phone had its own copy of the same task before connecting: after joining it appears once.
+await phone.run(`(() => { localStorage.setItem("adaptive-pomodoro", JSON.stringify({ version: 1,
+  tasks: [{ id: "phone-essay", name: "Essay", subject: "", category: "", due: "", notes: "", done: false },
+    { id: "phone-only", name: "Phone task", subject: "", category: "", due: "", notes: "", done: false }] }));
+  sessionStorage.setItem("page", "Data"); location.reload(); })()`);
 await sleep(1200);
 await connectDirect(phone);
 await sleep(2500);
-check(await phone.run(`pomodoro.timer.data.sessions.length === 1 && pomodoro.timer.data.tasks[0]?.name === "Essay" && pomodoro.timer.settings.daily === 75`),
-  "a new device downloads everything from the Sheet");
+check(await phone.run(`pomodoro.timer.data.sessions.length === 1 && pomodoro.timer.settings.daily === 75
+  && pomodoro.timer.data.tasks.filter((t) => t.name === "Essay").length === 1 && pomodoro.timer.data.tasks.some((t) => t.name === "Phone task")`),
+  "a new device downloads everything from the Sheet, keeps its own tasks, and the same task appears once");
+await phone.run(`pomodoro.timer.data.tasks = pomodoro.timer.data.tasks.filter((t) => t.id !== "phone-only"); pomodoro.timer.save(); document.querySelector("#sync-now")?.click();`);
+await sleep(2000);
 
 // Different changes on the two devices are both kept.
 await phone.run(`pomodoro.timer.data.tasks[0].done = true; pomodoro.timer.save();`);
@@ -145,6 +156,14 @@ await phone.run(`(() => { const c = JSON.parse(localStorage.getItem("adaptive-po
 await sleep(1500);
 check(await phone.run(`document.querySelector("#sync-status").textContent`) === "Sync failed: The sync key is wrong.", "a wrong key shows: Sync failed: The sync key is wrong.");
 await phone.shot("sync-3-failed");
+
+// Opening the QR code's link connects the device and removes the key from the address bar.
+await phone.run(`(() => { localStorage.removeItem("adaptive-pomodoro-sync");
+  const code = encodeURIComponent(btoa(JSON.stringify({ url: "https://script.google.com/macros/s/TEST_ONLY/exec", key: "k-0123456789abcdefgh" })));
+  location.href = location.pathname + "#connect=" + code; location.reload(); })()`);
+await sleep(1500);
+check(await phone.run(`JSON.parse(localStorage.getItem("adaptive-pomodoro-sync") || "{}").key === "k-0123456789abcdefgh" && !location.hash`),
+  "opening the QR code's link connects the device and clears the key from the address bar");
 
 check(errors.length === 0, `no browser errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 server.close();

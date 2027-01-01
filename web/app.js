@@ -4,7 +4,7 @@ import {
 } from "./analysis.js";
 import { ALERT_TONES, alertPreferences, BEEP_SPEEDS, COLORS, normalize, Timer, uid } from "./model.js";
 import { playAlert, unlockAudio } from "./sound.js";
-import { DEVICE_SETTINGS, merge, restoreMine, stampAll, stampChanges, startTracking } from "./sync.js";
+import { dedupeFirstSync, DEVICE_SETTINGS, merge, restoreMine, stampAll, stampChanges, startTracking } from "./sync.js";
 import { dueLabel, longDate, notionTasks, sortTasks, taskGroups, TYPE_COLORS, TYPE_ORDER } from "./tasks.js";
 
 const KEY = "adaptive-pomodoro";
@@ -52,9 +52,42 @@ const SYNC_STORE = "adaptive-pomodoro-sync";
 const syncState = { busy: false, again: false, error: "", replaced: [] };
 const syncWaiting = { timer: null };
 const syncConfig = () => JSON.parse(localStorage.getItem(SYNC_STORE) || "null");
+const SHEET_ADDRESS = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
+(function connectFromLink() {
+  // Scanning the QR code on a connected device opens the app with the address and key after "#".
+  // That part of a link never leaves the phone; it is saved and removed from the address bar at once.
+  const match = /^#connect=(.+)$/.exec(location.hash);
+  if (!match) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  try {
+    const { url, key } = JSON.parse(atob(decodeURIComponent(match[1])));
+    if (!SHEET_ADDRESS.test(url) || String(key).length < 16) throw new Error("bad link");
+    localStorage.setItem(SYNC_STORE, JSON.stringify({ url, key, lastSync: 0 }));
+    setTimeout(() => setNotice("This device is now connected to the Google Sheet."), 500);
+  } catch {
+    setTimeout(() => setNotice("That connect code could not be read. Scan it again from a connected device."), 500);
+  }
+})();
+function completeParents(data) {
+  // When the last subtask of a task is ticked, the task ticks itself; unticking a subtask unticks a task ticked this way.
+  // Only the change matters, so a task you untick yourself stays unticked.
+  for (const t of data.tasks ?? []) {
+    const subs = t.subtasks ?? [];
+    const all = subs.length > 0 && subs.every((x) => x.done);
+    if (all && !t.all_subs_done && !t.done) {
+      Object.assign(t, { done: true, done_at: Date.now() / 1000, auto_done: true });
+      setTimeout(() => setNotice(`${t.name} is done: all its subtasks are done.`), 0);
+    } else if (!all && t.auto_done && t.done) {
+      Object.assign(t, { done: false, done_at: null, auto_done: false });
+    }
+    if (subs.length) t.all_subs_done = all;
+  }
+}
+
 const store = {
   load: () => JSON.parse(localStorage.getItem(KEY) || "{}"),
   save: (data) => {
+    completeParents(data);
     if (tracking) tracking = stampChanges(data, tracking, Date.now() / 1000);
     saves++;
     localStorage.setItem(KEY, JSON.stringify(data));
@@ -1656,7 +1689,7 @@ function monthView() {
     return `<div class="tile ${day === today() ? "today" : ""} ${seconds ? "worked" : ""} ${scheduled && !seconds ? "planned" : ""} ${outside ? "outside" : ""}" data-day="${day}"
       title="${seconds ? `${focusText(seconds)} worked` : scheduled ? "Planned" : ""}" style="background:${color}">
       <div class="n">${Number(day.slice(8))}${rest}</div>
-      ${seconds ? `<div class="m">${focusText(seconds)}</div>` : ""}${show === "Work" ? "" : dueChips(day, 3)}</div>`;
+      ${seconds ? `<div class="m">${focusText(seconds)}</div>` : ""}${show === "Work" ? "" : dueChips(day, 3) + dueCount(day)}</div>`;
   }).join("");
   // Month history: focus time grouped by subject, by category and by activity.
   const bySubject = new Map();
@@ -1757,11 +1790,11 @@ function startPlan(plan) {
   navigate("Timer");
 }
 
-function dueOn(day) {
+function dueOn(day, keepPastDone = false) {
   // Tasks and subtasks due that day, done or not, in priority order. A task's subtasks follow it;
   // subtasks whose task is due another day come last. A subtask opens its task's editor.
-  // A done one stays until its due date has passed, the same as in Tasks.
-  const shown = (t) => t.due === day && (!t.done || day >= today());
+  // In Month a done one leaves once its due date has passed; Week and Day keep showing it, ticked.
+  const shown = (t) => t.due === day && (!t.done || keepPastDone || day >= today());
   const subsOf = (t) => sortTasks((t.subtasks ?? []).map((x) => ({ ...subView(t, x), open: t.id, ref: `${t.id}:${x.id}`, sub: true }))
     .filter(shown), categoryRank);
   const tasks = sortTasks(data().tasks.filter(shown), categoryRank);
@@ -1780,9 +1813,15 @@ document.addEventListener("change", (e) => {
   render();
 });
 
-function dueChips(day, limit) {
+function dueCount(day, keepPastDone = false) {
+  // On a phone the day is too narrow for names: it shows how many are due; the Day view lists them.
+  const open = dueOn(day, keepPastDone).filter((t) => !t.done).length;
+  return open ? `<div class="due-count">${open} due</div>` : "";
+}
+
+function dueChips(day, limit, keepPastDone = false) {
   // Tasks due that day, as small labels in the subject color, each with a done box.
-  const due = dueOn(day);
+  const due = dueOn(day, keepPastDone);
   const chip = (t) => `<div class="due-chip ${t.done ? "done" : ""} ${t.sub ? "sub" : ""}" data-open-task="${esc(t.open ?? t.id)}" style="--pill:${esc(rowColor(t))}"
     title="${esc(sessionTitle({ ...t, task: t.name }))}"><span class="chip-name">${esc(t.name)}</span>
     <input type="checkbox" class="chip-check" data-ref="${esc(t.ref)}" ${t.done ? "checked" : ""} aria-label="Done: ${esc(t.name)}"></div>`;
@@ -1798,12 +1837,12 @@ function timeline(days) {
   blocks.flat().forEach((b) => { totals[b.kind] += b.end - b.start; });
   const body = document.getElementById("cal-body");
   const show = ui.calView ?? "Both";
-  const anyDue = days.some((d) => dueOn(d).length);
+  const anyDue = days.some((d) => dueOn(d, true).length);
   const gutter = body.clientWidth < 720 ? 50 : 64;
   // In a week the day names head the deadline columns, once; the calendar below then has no second row of names.
   const heads = days.length > 1 && show !== "Work" && anyDue;
   const dueGrid = !anyDue ? "" : `<div class="due-grid" style="grid-template-columns:repeat(${days.length}, minmax(0, 1fr));padding:0 6px 0 ${gutter}px">${days.map((d) =>
-    `<div class="due-day">${heads ? `<div class="due-head ${d === today() ? "today" : ""}" data-day="${d}">${dueText(d)}</div>` : ""}${dueChips(d, 99)}</div>`).join("")}</div>`;
+    `<div class="due-day">${heads ? `<div class="due-head ${d === today() ? "today" : ""}" data-day="${d}">${dueText(d)}</div>` : ""}${dueChips(d, 99, true)}${days.length > 1 ? dueCount(d, true) : ""}</div>`).join("")}</div>`;
   const legend = `<div class="legend calendar-legend">
         <span><span class="box" style="background:var(--focus);border-color:var(--focus)"></span>Work ${focusText(totals.focus)}</span>
         <span class="${totals.break ? "" : "zero-total"}"><span class="box" style="border-color:var(--break)"></span>Break ${focusText(totals.break)}</span>
@@ -2177,8 +2216,9 @@ function syncCard() {
       ${cfg ? "" : `<div class="sync-fields">
         <label for="sync-url">Web address</label><input class="field" id="sync-url" autocomplete="off" spellcheck="false">
         <label for="sync-key">Key</label><input class="field" id="sync-key" type="password" autocomplete="off"></div>`}</div>
-    ${cfg ? '<button class="btn" id="sync-now">Sync now</button><button class="btn" id="sync-off">Disconnect</button>'
-      : '<button class="btn primary" id="sync-on">Connect</button>'}</div>`;
+    ${cfg ? '<button class="btn" id="sync-now">Sync now</button><button class="btn" id="sync-qr">Connect a phone</button><button class="btn" id="sync-off">Disconnect</button>'
+      : '<button class="btn primary" id="sync-on">Connect</button>'}
+    <div class="sync-qr" id="sync-qr-box" hidden></div></div>`;
 }
 
 function dataView(target) {
@@ -2196,7 +2236,7 @@ function dataView(target) {
     const url = target.querySelector("#sync-url").value.trim();
     const key = target.querySelector("#sync-key").value.trim();
     const problems = [];
-    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) problems.push("Web address: paste the address that ends in /exec.");
+    if (!SHEET_ADDRESS.test(url)) problems.push("Web address: paste the address that ends in /exec.");
     if (key.length < 16) problems.push("Key: paste the whole key.");
     if (problems.length) return setNotice(problems.join(" "));
     localStorage.setItem(SYNC_STORE, JSON.stringify({ url, key, lastSync: 0 }));
@@ -2205,6 +2245,20 @@ function dataView(target) {
     syncNow();
   });
   target.querySelector("#sync-now")?.addEventListener("click", () => syncNow());
+  target.querySelector("#sync-qr")?.addEventListener("click", () => {
+    // A QR code the phone's camera opens: the app with this device's sync address and key after "#".
+    const box = target.querySelector("#sync-qr-box");
+    if (!box.hidden) { box.hidden = true; box.innerHTML = ""; return; }
+    const cfg = syncConfig();
+    const link = `${location.origin}${location.pathname}#connect=${encodeURIComponent(btoa(JSON.stringify({ url: cfg.url, key: cfg.key })))}`;
+    if (typeof qrcode !== "function") return setNotice("The QR code could not be made. Connect the phone with the web address and key instead.");
+    const qr = qrcode(0, "M");
+    qr.addData(link);
+    qr.make();
+    box.innerHTML = `${qr.createSvgTag({ cellSize: 5, margin: 4, scalable: true })}
+      <div><b>Scan with the phone's camera</b><div class="muted">It opens the app on the phone already connected. Close this when done; anyone who sees the code can connect.</div></div>`;
+    box.hidden = false;
+  });
   target.querySelector("#sync-off")?.addEventListener("click", async () => {
     if (!(await askConfirm("Stop syncing on this device? The data on this device and in the Google Sheet stays.", "Disconnect"))) return;
     localStorage.removeItem(SYNC_STORE);
@@ -2647,6 +2701,10 @@ async function syncNow() {
       const pulled = await callSheet(cfg, { action: "pull" });
       // A change made while the Sheet was answering is merged on the next round.
       if (saves !== savesAtStart) continue;
+      if (!cfg.lastSync && pulled.data) {
+        const { removed } = dedupeFirstSync(timer.data, pulled.data);
+        if (removed) setNotice(`${removed} item${removed === 1 ? " was" : "s were"} already in the Google Sheet and appear only once.`);
+      }
       const { merged, replaced } = pulled.data ? merge(timer.data, pulled.data, cfg.lastSync ?? 0) : { merged: timer.data, replaced: [] };
       applyMerged(merged);
       if (replaced.length) showReplaced(replaced);

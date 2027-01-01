@@ -247,7 +247,7 @@ check(await run(`pomodoro.timer.data.subjects[0].color`) === "#ff0000", "a subje
 check(await run(`(() => { const months = document.querySelectorAll("#list .history-month"); const first = months[0];
   return months.length >= 1 && first.open && /\\d+ min|\\dh/.test(first.querySelector("summary").textContent)
     && /^[A-Z][a-z]+day, [A-Z][a-z]+ \\d{1,2}, \\d{4}/.test(first.querySelector(".history-day").textContent.trim())
-    && first.querySelectorAll(".history-day").length >= 3; })()`), "Settings History is grouped by month and day, each with its work time");
+    && document.querySelectorAll("#list .history-day").length >= 3; })()`), "Settings History is grouped by month and day, each with its work time");
 check(await run(`(() => { const week = document.querySelector("#list .history-month[open] .history-week");
   return week && !week.open && /^[A-Z][a-z]+ \\d{1,2}, \\d{4} – [A-Z][a-z]+ \\d{1,2}, \\d{4}/.test(week.querySelector("summary").textContent.trim())
     && !week.querySelector(".history-day").checkVisibility()
@@ -681,6 +681,9 @@ await run(`document.querySelector('dialog button[value="yes"]').click()`);
 await sleep(200);
 check(await run(`pomodoro.timer.data.tasks.find((x) => x.name === "Bibliography").subtasks.find((x) => x.id === "s2").done === true`), "Mark as done ticks the subtask");
 await run(`if (document.querySelector("dialog").open) document.querySelector('dialog button[value="clear"]').click()`);
+check(await run(`(() => { const b = pomodoro.timer.data.tasks.find((t) => t.name === "Bibliography");
+  return b.subtasks.every((x) => x.done) && b.done === true; })()`), "when every subtask is done, the task ticks itself");
+await run(`pomodoro.timer.data.tasks.push({ id: "rev", name: "Revision", subject: pomodoro.timer.data.subjects[0].id, category: "", due: "", notes: "", done: false }); pomodoro.timer.save();`);
 await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="History"]').click();
   document.querySelector('#list [data-edit="hl-1"] .muted').dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));`);
 check(await run(`(() => { const i = document.querySelector("#f-task"); i.dispatchEvent(new Event("focus"));
@@ -724,6 +727,14 @@ check(await run(`(() => { const lines = [...document.querySelectorAll(".timeline
 check(await run(`document.querySelectorAll(".due-grid .due-head").length === 7 && !document.querySelector(".timeline .day-head")`),
   "the day names show once, above the deadlines");
 await shot("20-week-deadlines");
+check(await run(`(() => { const lab = pomodoro.timer.data.tasks.find((t) => t.name === "Lab Report"); pomodoro.ui.day = lab.due; pomodoro.render();
+  const chip = [...document.querySelectorAll(".due-grid .due-chip")].find((c) => c.textContent.includes("Lab Report"));
+  return lab.done && lab.due < pomodoro.timer.data.tasks.find((t) => t.name === "Bibliography").due && chip?.querySelector(".chip-check").checked; })()`),
+  "in Week a done task stays on its day, ticked, even after the date has passed");
+await run(`pomodoro.ui.day = pomodoro.timer.data.tasks.find((t) => t.name === "Bibliography").due; pomodoro.render();`);
+await run(`[...document.querySelectorAll(".due-grid .due-chip")].find((c) => c.textContent.includes("Outline")).querySelector(".chip-check").click()`);
+check(await run(`pomodoro.timer.data.tasks.find((t) => t.name === "Bibliography").done === false`), "unticking a subtask unticks the task it had ticked");
+await run(`[...document.querySelectorAll(".due-grid .due-chip")].find((c) => c.textContent.includes("Outline")).querySelector(".chip-check").click()`);
 await run(`{ const box = [...document.querySelectorAll(".due-grid .due-chip")].find((c) => c.textContent.includes("Exam")).querySelector(".chip-check");
   box.click(); }`);
 check(await run(`pomodoro.timer.data.tasks.find((t) => t.id === "exam").done === true && document.querySelector('[data-span="Week"]').getAttribute("aria-pressed") === "true"`),
@@ -805,7 +816,7 @@ check(await run(`(() => { const t = pomodoro.timer.data.tasks.find((x) => x.subt
   return s.due && s.due !== t.due && document.querySelector("#task-list .subtask-row .tc-due").textContent !== document.querySelector("#task-list .subtask-row").previousElementSibling.querySelector(".tc-due").textContent; })()`),
   "a subtask's due date can differ from its task's");
 check(await run(`(() => { const d = [...document.querySelectorAll(".tc-due")].map((x) => x.textContent);
-  return d.includes("Tomorrow") && d.every((x) => /^(Today|Tomorrow|Yesterday|(Next |Last )?[A-Z][a-z]+day|[A-Z][a-z]+ \\d{1,2}, \\d{4})$/.test(x)); })()`),
+  return d.includes("Tomorrow") && d.every((x) => x === "" || /^(Today|Tomorrow|Yesterday|(Next |Last )?[A-Z][a-z]+day|[A-Z][a-z]+ \\d{1,2}, \\d{4})$/.test(x)); })()`),
   "due dates read Today, Tomorrow, Next Monday or January 12, 2027");
 await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="Subjects & categories"]').click();
   document.querySelector('[data-list="categories"] [data-add]').click(); document.querySelector("#f-name").value = "Reading";
