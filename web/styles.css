@@ -642,16 +642,18 @@ html { overscroll-behavior-x: none; }
 .part-row { grid-template-columns: 70px 70px minmax(0, 1fr) 9rem 9rem 42px; }
 .part-to { color: var(--muted); white-space: nowrap; }
 @media (max-width: 760px) { .part-row { grid-template-columns: 64px 64px minmax(0, 1fr) 42px; } .part-row .picker { grid-column: 1 / 5; } }
-.type-short { display: none; }
+.type-short, .task-due-short { display: none; }
 /* Phones: one line per task (tick, name, type, date); the subject's room goes to the name; a subcategory
    shows its own name only. Calendar uses the whole screen height. */
 @media (max-width: 760px) {
-  .task-row { grid-template-columns: 16px minmax(0, 1fr) auto auto; grid-template-areas: "check name type due"; column-gap: 6px; padding: 7px 8px; }
+  .task-row { grid-template-columns: 16px minmax(0, 1fr) fit-content(22%) auto; grid-template-areas: "check name type due"; column-gap: 5px; padding: 7px 6px; }
   .task-row .tc-subject { display: none; }
-  .task-row .tc-type { justify-self: end; }
-  .type-full { display: none; }
-  .type-short { display: inline; }
+  .task-row .tc-type { justify-self: stretch; text-align: right; white-space: nowrap; }
+  .task-row .tc-type .tag { max-width: 100%; padding-inline: 4px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+  .type-full, .task-due-full { display: none; }
+  .type-short, .task-due-short { display: inline; }
   .task-row .tc-due { text-align: right; min-width: 0; }
   .task-head { display: none; }
-  .month .tile { min-height: max(2.9rem, calc((100vh - 250px) / 6)); }
+  #main:has(#cal-body) { padding-inline: 5px; }
+  .month { min-height: var(--month-height); grid-template-rows: auto; grid-auto-rows: minmax(2.9rem, 1fr); }
 }

@@ -10,7 +10,7 @@ self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
   event.respondWith(
-    fetch(request)
+    fetch(request, { cache: "no-cache" })
       .then((response) => {
         if (response.ok) {
           const copy = response.clone();
@@ -18,6 +18,8 @@ self.addEventListener("fetch", (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(request).then((saved) => saved || caches.match("./"))),
+      .catch(async () => (await caches.match(request))
+        || (request.mode === "navigate" ? await caches.match("./") : undefined)
+        || Response.error()),
   );
 });

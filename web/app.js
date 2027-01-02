@@ -51,7 +51,7 @@ let saves = 0;
 const SYNC_STORE = "adaptive-pomodoro-sync";
 const syncState = { busy: false, again: false, pushing: false, error: "", replaced: [],
   dirty: Boolean(JSON.parse(localStorage.getItem("adaptive-pomodoro-sync") || "null")?.dirty) };
-const syncWaiting = { timer: null, poll: null };
+const syncWaiting = { timer: null, poll: null, read: null };
 const syncConfig = () => JSON.parse(localStorage.getItem(SYNC_STORE) || "null");
 const SHEET_ADDRESS = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
 (function connectFromLink() {
@@ -1431,11 +1431,14 @@ function taskCells(t, check) {
   const overdue = !t.done && t.due && t.due < today();
   const subject = data().subjects.find((s) => s.id === t.subject);
   const category = data().categories.find((c) => c.id === t.category);
+  const due = dueLabel(t.due, today());
+  const compactDue = due.replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w+/g, "$1");
+  const phoneDue = t.due && /\d/.test(due) ? fullDate(t.due) : compactDue;
   return `<input type="checkbox" class="switch tc-check" ${check} ${t.done ? "checked" : ""} aria-label="Done">
     <div class="tc-subject">${subject ? tag(subject, "subjects") : ""}</div>
-    <div class="tc-name"><b class="task-name">${esc(t.name)}</b></div>
+    <div class="tc-name" title="${esc(t.name)}"><b class="task-name">${esc(t.name)}</b></div>
     <div class="tc-type">${category ? `<span class="type-full">${tag(category, "categories")}</span><span class="type-short">${tag(category)}</span>` : ""}</div>
-    <div class="tc-due task-due ${overdue ? "overdue" : ""}" title="${t.due ? fullDate(t.due) : ""}">${esc(dueLabel(t.due, today()))}</div>
+    <div class="tc-due task-due ${overdue ? "overdue" : ""}" title="${t.due ? fullDate(t.due) : ""}"><span class="task-due-full">${esc(due)}</span><span class="task-due-short">${esc(phoneDue)}</span></div>
     <div class="tc-notes muted">${esc(t.notes ?? "")}</div>`;
 }
 
@@ -1645,8 +1648,13 @@ function calendarView() {
     const id = e.target.closest("[data-open-task]")?.dataset.openTask;
     if (id) { e.stopPropagation(); editTask(data().tasks.find((t) => t.id === id)); }
   });
-  if (span === "Month") monthView();
-  else timeline(days);
+  if (span === "Month") {
+    monthView();
+    const grid = main.querySelector(".month");
+    const fitMonth = () => grid.style.setProperty("--month-height", `${window.innerHeight - grid.offsetTop - 16}px`);
+    fitMonth();
+    window.onresize = fitMonth;
+  } else timeline(days);
 }
 
 // Calendar: a two-finger sideways swipe on a touchpad moves one month, week or day.
@@ -1927,8 +1935,9 @@ function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
   const span = Math.round((windows[0][1] - windows[0][0]) / 3600);
   const width = box.clientWidth;
   const compact = width < 720;
-  const height = window.innerHeight - box.getBoundingClientRect().top - window.scrollY - 64;
-  const gutter = compact ? 50 : 64;
+  const phone = matchMedia("(max-width: 760px)").matches;
+  const height = window.innerHeight - box.getBoundingClientRect().top - window.scrollY - (phone ? 16 : 64);
+  const gutter = phone ? 36 : compact ? 50 : 64;
   const header = days.length > 1 && !headsAbove ? 30 : 0;
   const busy = new Set();
   days.forEach((_, i) => {
@@ -2751,14 +2760,18 @@ function paintSyncStatus() {
 function scheduleSync() {
   if (!syncConfig()) return;
   clearTimeout(syncWaiting.timer);
-  syncWaiting.timer = setTimeout(syncNow, 300);
+  syncWaiting.timer = setTimeout(() => {
+    syncWaiting.timer = null;
+    if (syncWaiting.read) syncWaiting.read.abort();
+    syncNow();
+  }, 300);
 }
 
-async function callSheet(cfg, body) {
+async function callSheet(cfg, body, signal) {
   // Plain text keeps the browser from a pre-check that Google does not answer.
   let response;
   try {
-    response = await fetch(cfg.url, { method: "POST", redirect: "follow", headers: { "Content-Type": "text/plain;charset=utf-8" },
+    response = await fetch(cfg.url, { signal, method: "POST", redirect: "follow", headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ key: cfg.key, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...body }) });
   } catch {
     throw new Error("no internet connection, or Google did not answer. Changes are kept on this device and sent later.");
@@ -2791,9 +2804,11 @@ async function syncNow() {
   const cfg = syncConfig();
   if (!cfg) return;
   if (syncState.busy) { syncState.again = true; return; }
+  clearTimeout(syncWaiting.poll);
   clearTimeout(syncWaiting.timer);
   syncWaiting.timer = null;
   syncState.busy = true;
+  const started = performance.now();
   const failedBefore = Boolean(syncState.error);
   try {
     let known = cfg.lastSync && Number.isFinite(cfg.rev) ? cfg.rev : null;
@@ -2825,7 +2840,10 @@ async function syncNow() {
         if (saves === savesAtSend) syncState.dirty = false;
         break;
       }
-      const reply = await callSheet(cfg, { action: "since", rev: known });
+      // A local edit can interrupt this read. Uploads and the first pull always finish.
+      syncWaiting.read = new AbortController();
+      const reply = await callSheet(cfg, { action: "since", rev: known }, syncWaiting.read.signal);
+      syncWaiting.read = null;
       if (reply.data) takeRemote(reply.data, cfg);
       known = reply.rev;
       if (!syncState.dirty) break;
@@ -2834,18 +2852,19 @@ async function syncNow() {
     syncState.error = "";
     localStorage.setItem(SYNC_STORE, JSON.stringify({ ...syncConfig(), lastSync: Date.now() / 1000, rev: known, dirty: syncState.dirty }));
   } catch (error) {
+    if (syncWaiting.read?.signal.aborted) return;
     syncState.error = error.message;
     if (!failedBefore) setNotice(`Google Sheet sync failed: ${error.message}`);
   } finally {
+    syncWaiting.read = null;
     syncState.busy = false;
     syncState.pushing = false;
     paintSyncStatus();
     if (syncState.again) { syncState.again = false; setTimeout(syncNow, 0); }
-    // While the app is on screen the next check starts a second after this one ends, so a change made on
-    // another device arrives within about one Google request of being saved there.
+    // Space checks from their start so a slow request adds no extra wait.
     else if (document.visibilityState === "visible" && syncConfig() && !syncState.error) {
       clearTimeout(syncWaiting.poll);
-      syncWaiting.poll = setTimeout(syncNow, 1000);
+      syncWaiting.poll = setTimeout(syncNow, Math.max(0, 1500 - (performance.now() - started)));
     }
   }
 }

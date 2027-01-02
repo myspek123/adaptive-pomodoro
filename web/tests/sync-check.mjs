@@ -43,7 +43,10 @@ const second = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank
 const errors = [];
 async function connect(target) {
   const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((r) => ws.addEventListener("open", r));
+  await new Promise((resolve, reject) => {
+    ws.addEventListener("open", resolve, { once: true });
+    ws.addEventListener("error", (event) => reject(event.error ?? new Error(event.message)), { once: true });
+  });
   let next = 0;
   const pending = new Map();
   ws.addEventListener("message", (e) => {
@@ -51,7 +54,12 @@ async function connect(target) {
     if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
     if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   });
-  const send = (method, params = {}) => new Promise((r) => { const id = ++next; pending.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++next;
+    const timeout = setTimeout(() => reject(new Error(`Chrome did not answer ${method}`)), 15000);
+    pending.set(id, (reply) => { clearTimeout(timeout); resolve(reply); });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
   await send("Runtime.enable");
   await send("Page.enable");
   const run = async (expression) => {
@@ -158,6 +166,20 @@ await phone.send("Page.bringToFront");
 await phone.send("Emulation.setFocusEmulationEnabled", { enabled: true });
 await pc.send("Emulation.setFocusEmulationEnabled", { enabled: true });
 await sleep(6000);
+await pc.run(`(() => {
+  window.interruptedReads = 0;
+  window.startedRead = new Promise((resolve) => {
+    const realFetch = window.fetch;
+    window.fetch = (...args) => {
+      if (args[1]?.signal && JSON.parse(args[1].body).action === "since") {
+        args[1].signal.addEventListener("abort", () => window.interruptedReads++, { once: true });
+        resolve();
+      }
+      return realFetch(...args);
+    };
+  });
+})()`);
+await pc.run(`window.dispatchEvent(new Event("focus")); window.startedRead`);
 const started = Date.now();
 await pc.run(`pomodoro.timer.data.tasks.push({ id: "speed", name: "Speed test", subject: "", category: "", due: "", notes: "", done: false }); pomodoro.timer.save();`);
 let arrived = 0;
@@ -166,6 +188,7 @@ for (let i = 0; i < 80 && !arrived; i++) {
   if (await phone.run(`pomodoro.timer.data.tasks.some((t) => t.id === "speed")`)) arrived = (Date.now() - started) / 1000;
 }
 check(arrived > 0 && arrived <= 10, `a change on one device shows on the other by itself in ${arrived ? arrived.toFixed(1) + " seconds" : "more than 20 seconds"}`);
+check(await pc.run("window.interruptedReads === 1"), "a local edit interrupts a pending read so it can upload immediately");
 sheet.delay = 0;
 
 // Once in step, devices stop sending: nothing is re-sent while nothing changes.

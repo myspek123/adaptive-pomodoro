@@ -29,7 +29,10 @@ for (let i = 0; i < 50 && !target; i++) {
 }
 if (!target) throw new Error("The isolated Chrome test browser did not start.");
 const ws = new WebSocket(target.webSocketDebuggerUrl);
-await new Promise((r) => ws.addEventListener("open", r));
+await new Promise((resolve, reject) => {
+  ws.addEventListener("open", resolve, { once: true });
+  ws.addEventListener("error", (event) => reject(event.error ?? new Error(event.message)), { once: true });
+});
 let next = 0;
 const pending = new Map();
 const errors = [];
@@ -859,7 +862,7 @@ await run(`{ const d = new Date(); d.setDate(d.getDate() + 20); document.querySe
 check(await run(`(() => { const t = pomodoro.timer.data.tasks.find((x) => x.subtasks?.length); const s = t.subtasks[0];
   return s.due && s.due !== t.due && document.querySelector("#task-list .subtask-row .tc-due").textContent !== document.querySelector("#task-list .subtask-row").previousElementSibling.querySelector(".tc-due").textContent; })()`),
   "a subtask's due date can differ from its task's");
-check(await run(`(() => { const d = [...document.querySelectorAll(".tc-due")].map((x) => x.textContent);
+check(await run(`(() => { const d = [...document.querySelectorAll(".tc-due")].map((x) => x.innerText);
   return d.includes("Tomorrow") && d.every((x) => x === "" || /^(Today|Tomorrow|Yesterday|(Next |Last )?[A-Z][a-z]+day|[A-Z][a-z]+ \\d{1,2}, \\d{4})$/.test(x)); })()`),
   "due dates read Today, Tomorrow, Next Monday or January 12, 2027");
 await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="Subjects & categories"]').click();
@@ -923,6 +926,22 @@ check(await run(`document.querySelector(".calendar-controls").getBoundingClientR
   && [...document.querySelectorAll(".calendar-controls button")].every((b) => b.getBoundingClientRect().right <= innerWidth)`),
   "date, views and actions fit a 320-pixel phone");
 
+await run(`document.querySelector('[data-span="Month"]').click()`);
+check(await run(`document.querySelector(".month").getBoundingClientRect().bottom >= innerHeight - 24`), "Month fills the available phone height");
+await run(`pomodoro.timer.data.categories = [{id:"hw",name:"Homework",color:"#398"}, {id:"ex",parent:"hw",name:"Exercise",color:"#398"}];
+  pomodoro.timer.data.tasks = [{id:"phone-row",name:"A long assignment title for the phone",due:"2030-10-12",category:"ex",subject:pomodoro.timer.data.subjects[0]?.id}];
+  pomodoro.navigate("Tasks");`);
+check(await run(`(() => {
+  const row = document.querySelector('[data-task="phone-row"]');
+  const name = row.querySelector(".tc-name");
+  const type = row.querySelector(".tc-type");
+  const due = row.querySelector(".task-due-short");
+  return getComputedStyle(row.querySelector(".tc-subject")).display === "none"
+    && type.innerText === "Exercise" && due.innerText === "12/10/2030"
+    && getComputedStyle(name).whiteSpace === "nowrap" && name.clientWidth > row.clientWidth / 2
+    && row.getBoundingClientRect().right <= innerWidth;
+})()`), "phone task uses most of one line for its name, with the short type and date");
+await shot("9-phone-tasks");
 check(errors.length === 0, `no browser errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 ws.close();
 chrome.kill();
