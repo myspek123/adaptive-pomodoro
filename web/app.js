@@ -1435,7 +1435,7 @@ function taskCells(t, check) {
   const compactDue = due.replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w+/g, "$1");
   const phoneDue = t.due && /\d/.test(due) ? fullDate(t.due) : compactDue;
   return `<input type="checkbox" class="switch tc-check" ${check} ${t.done ? "checked" : ""} aria-label="Done">
-    <div class="tc-subject">${subject ? tag(subject, "subjects") : ""}</div>
+    <div class="tc-subject" title="${subject ? esc(itemLabel("subjects", subject.id)) : ""}">${subject ? tag(subject, "subjects") : ""}</div>
     <div class="tc-name" title="${esc(t.name)}"><b class="task-name">${esc(t.name)}</b></div>
     <div class="tc-type">${category ? `<span class="type-full">${tag(category, "categories")}</span><span class="type-short">${tag(category)}</span>` : ""}</div>
     <div class="tc-due task-due ${overdue ? "overdue" : ""}" title="${t.due ? fullDate(t.due) : ""}"><span class="task-due-full">${esc(due)}</span><span class="task-due-short">${esc(phoneDue)}</span></div>
@@ -1601,6 +1601,10 @@ function importNotion(text) {
 
 // ---------- calendar ----------
 
+function calendarFilter() {
+  return ui.calView ?? (matchMedia("(max-width: 760px)").matches ? "Deadlines" : "Both");
+}
+
 function calendarView() {
   const span = ui.span;
   // On a phone, Week shows three days at a time so each column has room.
@@ -1625,7 +1629,7 @@ function calendarView() {
       </div>
       <div class="calendar-options">
         <div class="calendar-views" role="group" aria-label="Show">
-          ${["Both", "Work", "Deadlines"].map((v) => `<button class="view-button" data-cal-view="${v}" aria-pressed="${v === (ui.calView ?? "Both")}">${v}</button>`).join("")}
+          ${["Both", "Work", "Deadlines"].map((v) => `<button class="view-button" data-cal-view="${v}" aria-pressed="${v === (calendarFilter())}">${v}</button>`).join("")}
         </div>
         <div class="calendar-actions">
           ${span === "Day" ? `<div class="calendar-views"><button class="view-button rest-button" data-rest aria-pressed="${rest}" title="${rest ? "Remove rest day" : "Mark as a rest day"}">Rest day</button></div>` : ""}
@@ -1714,7 +1718,7 @@ function monthView() {
     .filter((p) => !p.done && p.start + p.duration >= Date.now() / 1000).sort((a, b) => a.start - b.start);
   const gridFirst = weekStart(first);
   const gridDays = daysBetween(gridFirst, addDays(weekStart(last), 6)) + 1;
-  const show = ui.calView ?? "Both";
+  const show = calendarFilter();
   const gridPlans = occurrences(data(), gridFirst, addDays(gridFirst, gridDays - 1));
   const tiles = Array.from({ length: gridDays }, (_, n) => {
     const day = addDays(gridFirst, n);
@@ -1729,7 +1733,7 @@ function monthView() {
     return `<div class="tile ${day === today() ? "today" : ""} ${seconds ? "worked" : ""} ${scheduled && !seconds ? "planned" : ""} ${outside ? "outside" : ""}" data-day="${day}"
       title="${seconds ? `${focusText(seconds)} worked` : scheduled ? "Planned" : ""}" style="background:${color}">
       <div class="n">${Number(day.slice(8))}${rest}</div>
-      ${seconds ? `<div class="m"><span class="m-long">${focusText(seconds)}</span><span class="m-short">${shortTime(seconds)}</span></div>` : ""}${show === "Work" ? "" : dueChips(day, 3) + dueCount(day)}</div>`;
+      ${seconds ? `<div class="m"><span class="m-long">${focusText(seconds)}</span><span class="m-short">${shortTime(seconds)}</span></div>` : ""}${show === "Work" ? "" : dueChips(day, 3)}</div>`;
   }).join("");
   // Month history: focus time grouped by subject, by category and by activity.
   const bySubject = new Map();
@@ -1866,12 +1870,6 @@ document.addEventListener("change", (e) => {
   render();
 });
 
-function dueCount(day, keepPastDone = false) {
-  // On a phone the day is too narrow for names: it shows how many are due; the Day view lists them.
-  const open = dueOn(day, keepPastDone).filter((t) => !t.done).length;
-  return open ? `<div class="due-count">${open} due</div>` : "";
-}
-
 function dueChips(day, limit, keepPastDone = false) {
   // Tasks due that day, as small labels in the subject color, each with a done box.
   const due = dueOn(day, keepPastDone);
@@ -1889,13 +1887,14 @@ function timeline(days) {
   const totals = { focus: 0, pause: 0, break: 0 };
   blocks.flat().forEach((b) => { totals[b.kind] += b.end - b.start; });
   const body = document.getElementById("cal-body");
-  const show = ui.calView ?? "Both";
+  const show = calendarFilter();
   const anyDue = days.some((d) => dueOn(d, true).length);
-  const gutter = body.clientWidth < 720 ? 50 : 64;
+  const phone = matchMedia("(max-width: 760px)").matches;
+  const gutter = phone ? (show === "Deadlines" ? 0 : 36) : body.clientWidth < 720 ? 50 : 64;
   // In a week the day names head the deadline columns, once; the calendar below then has no second row of names.
   const heads = days.length > 1 && show !== "Work" && anyDue;
   const dueGrid = !anyDue ? "" : `<div class="due-grid" style="grid-template-columns:repeat(${days.length}, minmax(0, 1fr));padding:0 6px 0 ${gutter}px">${days.map((d) =>
-    `<div class="due-day">${heads ? `<div class="due-head ${d === today() ? "today" : ""}" data-day="${d}">${dueText(d)}</div>` : ""}${dueChips(d, 99, true)}${days.length > 1 ? dueCount(d, true) : ""}</div>`).join("")}</div>`;
+    `<div class="due-day">${heads ? `<div class="due-head ${d === today() ? "today" : ""}" data-day="${d}">${dueText(d)}</div>` : ""}${dueChips(d, 99, true)}</div>`).join("")}</div>`;
   const legend = `<div class="legend calendar-legend">
         <span><span class="box" style="background:var(--focus);border-color:var(--focus)"></span>Work ${focusText(totals.focus)}</span>
         <span class="${totals.break ? "" : "zero-total"}"><span class="box" style="border-color:var(--break)"></span>Break ${focusText(totals.break)}</span>

@@ -553,7 +553,6 @@ html { overscroll-behavior-x: none; }
 .sync-qr[hidden] { display: none; }
 .sync-qr svg { width: 220px; height: 220px; background: #fff; border-radius: 8px; flex-shrink: 0; }
 /* Phones: these come last so they win over the desktop layout rules above. */
-.due-count { display: none; }
 @media (max-width: 760px) {
   .timer-layout, .timer-layout.working { grid-template-columns: minmax(0, 1fr); }
   .timer-card { min-height: 0; padding: 20px 12px; }
@@ -567,9 +566,6 @@ html { overscroll-behavior-x: none; }
   .sync-card { flex-direction: column; align-items: stretch; }
   .sync-fields { grid-template-columns: minmax(0, 1fr); }
   .sync-qr { flex-direction: column; align-items: flex-start; }
-  .month .due-chip, .month .due-more, .due-grid .due-chip { display: none; }
-  .due-count { display: block; font-size: max(14px, .875rem); font-weight: 600; margin-top: 4px; color: var(--ink); }
-  .due-grid .due-count { text-align: center; }
 }
 @media (max-width: 760px) { .hint { display: none; } }
 /* A short break is a thin band at its real size, without text; hover shows its times. */
@@ -597,7 +593,7 @@ html { overscroll-behavior-x: none; }
   .month { gap: 2px; }
   .month .tile { min-height: 3.6rem; padding: 3px 4px; }
   .tile .n { font-size: 1rem; }
-  .tile .m, .due-count { font-size: max(14px, .8rem); }
+  .tile .m { font-size: max(14px, .8rem); }
   .timer-card { gap: 8px; }
   .digits { font-size: clamp(52px, 18vw, 84px); }
   .streak-number { font-size: 1.6rem; }
@@ -609,7 +605,7 @@ html { overscroll-behavior-x: none; }
 /* Phones, tiny (Yaron, 02.01.2027: "I am not blind. Go tiny."): this overrides the 14 px minimum on phones only. */
 @media (max-width: 760px) {
   :root { font-size: calc(var(--size, 16px) * .75); }
-  .tag, .due-chip, .due-more, .due-count, .tile .m, .task-due, .tc-notes, .view-button, .btn, .btn.small, .screen-link,
+  .tag, .due-chip, .due-more, .tile .m, .task-due, .tc-notes, .view-button, .btn, .btn.small, .screen-link,
   .sections button, .history-day, .legend, .calendar-legend, .timeline .time, .timeline .day-head, .due-head, .block,
   .break-block, .plan-block, .field, .side label, .muted, .setting, .mc-dow, .mc-day, .mc-today, .mc-head .field, #notice,
   #sync-banner, .earned, .suggest-item, .rest-mark, .history-month > summary, .history-week > summary, .insight .muted,
@@ -635,7 +631,6 @@ html { overscroll-behavior-x: none; }
   .m-long { display: none; }
   .m-short { display: inline; }
   .tile .m { line-height: 1.2; margin-top: 1px; }
-  .due-count { margin-top: 1px; font-weight: 600; }
   .month .head { font-size: .85rem; padding: 0 2px; }
 }
 /* Session editor: each task of a switched block shows its start and its end. */
@@ -643,17 +638,25 @@ html { overscroll-behavior-x: none; }
 .part-to { color: var(--muted); white-space: nowrap; }
 @media (max-width: 760px) { .part-row { grid-template-columns: 64px 64px minmax(0, 1fr) 42px; } .part-row .picker { grid-column: 1 / 5; } }
 .type-short, .task-due-short { display: none; }
-/* Phones: one line per task (tick, name, type, date); the subject's room goes to the name; a subcategory
-   shows its own name only. Calendar uses the whole screen height. */
+/* On phones, every task uses the same fixed columns. Subtask names use the subject column. */
 @media (max-width: 760px) {
-  .task-row { grid-template-columns: 16px minmax(0, 1fr) fit-content(22%) auto; grid-template-areas: "check name type due"; column-gap: 5px; padding: 7px 6px; }
-  .task-row .tc-subject { display: none; }
+  .task-row { grid-template-columns: 16px 20% minmax(0, 1fr) 18% 5.2rem;
+    grid-template-areas: "check subject name type due"; column-gap: 5px; padding: 7px 6px; }
+  .subtask-row { grid-template-areas: "check name name type due"; margin-left: 0; }
+  .subtask-row .tc-subject { display: none; }
+  .subtask-row .tc-name { padding-left: 9px; }
   .task-row .tc-type { justify-self: stretch; text-align: right; white-space: nowrap; }
-  .task-row .tc-type .tag { max-width: 100%; padding-inline: 4px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+  .task-row .tc-type .tag, .task-row .tc-subject .tag { max-width: 100%; padding-inline: 3px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; white-space: nowrap; }
   .type-full, .task-due-full { display: none; }
   .type-short, .task-due-short { display: inline; }
   .task-row .tc-due { text-align: right; min-width: 0; }
   .task-head { display: none; }
   #main:has(#cal-body) { padding-inline: 5px; }
   .month { min-height: var(--month-height); grid-template-rows: auto; grid-auto-rows: minmax(2.9rem, 1fr); }
+  .month .tile .m { margin-top: 6px; }
+  .month .due-chip { padding: 1px 3px; margin-top: 3px; }
+  .month .due-chip.sub { margin-left: 3px; }
+  .month .chip-check { display: none; }
+  .month .due-chip.done .chip-name { font-style: italic; }
+  .due-grid .due-chip { padding-inline: 3px; }
 }

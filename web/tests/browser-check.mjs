@@ -898,6 +898,7 @@ await run(`document.querySelector('dialog button[value="cancel"]').click()`);
 await send("Emulation.setDeviceMetricsOverride", { width: 412, height: 915, deviceScaleFactor: 1, mobile: true });
 check(await run(`getComputedStyle(document.querySelector("#nav")).display === "none"
   && document.querySelector("#menu-toggle").getBoundingClientRect().height >= 44`), "phone starts with a compact Screens menu");
+await run(`delete pomodoro.ui.calView`);
 for (const page of ["Timer", "Calendar"]) {
   await run(`document.querySelector("#menu-toggle").click()`);
   check(await run(`getComputedStyle(document.querySelector("#nav")).display !== "none"`),
@@ -909,7 +910,9 @@ for (const page of ["Timer", "Calendar"]) {
   check(await run(`document.documentElement.scrollWidth <= innerWidth + 1`), `${page} has no sideways scroll on a phone`);
   await shot(`6-phone-${page.toLowerCase()}`);
 }
-await run(`document.querySelector('[data-span="Day"]').click()`);
+check(await run(`document.querySelector('[data-cal-view="Deadlines"]').getAttribute("aria-pressed") === "true"
+  && document.querySelectorAll(".month .tile.worked").length === 0`), "phone calendar defaults to Deadlines");
+await run(`document.querySelector('[data-cal-view="Both"]').click(); document.querySelector('[data-span="Day"]').click()`);
 // Blocks this test created "now" can share the row when it runs in the afternoon; then the block is narrower by design.
 check(await run(`(() => { const q = [...document.querySelectorAll(".timeline .block")].find((i) => i.title.includes("Quick review")).getBoundingClientRect();
   const shared = [...document.querySelectorAll(".timeline .block")].some((b) => { const r = b.getBoundingClientRect(); return r !== q && r.left !== q.left && r.bottom > q.top && r.top < q.bottom; });
@@ -928,20 +931,39 @@ check(await run(`document.querySelector(".calendar-controls").getBoundingClientR
 
 await run(`document.querySelector('[data-span="Month"]').click()`);
 check(await run(`document.querySelector(".month").getBoundingClientRect().bottom >= innerHeight - 24`), "Month fills the available phone height");
-await run(`pomodoro.timer.data.categories = [{id:"hw",name:"Homework",color:"#398"}, {id:"ex",parent:"hw",name:"Exercise",color:"#398"}];
-  pomodoro.timer.data.tasks = [{id:"phone-row",name:"A long assignment title for the phone",due:"2030-10-12",category:"ex",subject:pomodoro.timer.data.subjects[0]?.id}];
-  pomodoro.navigate("Tasks");`);
+await run(`{
+  const subject = pomodoro.timer.data.subjects[0]?.id;
+  const today = pomodoro.ui.day;
+  pomodoro.timer.data.categories = [{id:"hw",name:"Homework",color:"#398"}, {id:"ex",parent:"hw",name:"Exercise",color:"#398"}];
+  pomodoro.timer.data.tasks = [
+    {id:"phone-row",name:"Essay outline",due:today,category:"ex",subject,subtasks:[{id:"phone-sub",name:"Find sources"}]},
+    {id:"phone-row-2",name:"Review notes",due:"2030-10-12",subtasks:[{id:"phone-sub-2",name:"Summarize notes"}]},
+  ];
+  pomodoro.render();
+}`);
 check(await run(`(() => {
-  const row = document.querySelector('[data-task="phone-row"]');
-  const name = row.querySelector(".tc-name");
-  const type = row.querySelector(".tc-type");
-  const due = row.querySelector(".task-due-short");
-  return getComputedStyle(row.querySelector(".tc-subject")).display === "none"
-    && type.innerText === "Exercise" && due.innerText === "12/10/2030"
-    && getComputedStyle(name).whiteSpace === "nowrap" && name.clientWidth > row.clientWidth / 2
+  const chip = [...document.querySelectorAll(".month .due-chip")].find((item) => item.innerText === "Essay outline");
+  return chip && getComputedStyle(chip).display !== "none" && chip.style.getPropertyValue("--pill");
+})()`), "Month shows deadline names on their subject color");
+await shot("9-phone-deadlines");
+await run(`pomodoro.navigate("Tasks")`);
+check(await run(`(() => {
+  const row = document.querySelector('[data-task="phone-row"]:not(.subtask-row)');
+  const main2 = document.querySelector('[data-task="phone-row-2"]:not(.subtask-row)');
+  const sub = document.querySelector('[data-sub="phone-sub"]');
+  const sub2 = document.querySelector('[data-sub="phone-sub-2"]');
+  const left = (row, selector) => row.querySelector(selector).getBoundingClientRect().left;
+  return getComputedStyle(row.querySelector(".tc-subject")).display !== "none"
+    && getComputedStyle(sub.querySelector(".tc-subject")).display === "none"
+    && row.querySelector(".tc-type").innerText === "Exercise"
+    && getComputedStyle(row.querySelector(".tc-name")).whiteSpace === "nowrap"
+    && left(row, ".task-name") === left(main2, ".task-name")
+    && left(sub, ".task-name") === left(sub2, ".task-name")
+    && left(sub, ".task-name") !== left(row, ".task-name")
+    && left(row, ".tc-due") === left(sub, ".tc-due")
     && row.getBoundingClientRect().right <= innerWidth;
-})()`), "phone task uses most of one line for its name, with the short type and date");
-await shot("9-phone-tasks");
+})()`), "phone task and subtask names each have a fixed start, with subjects on main tasks only");
+await shot("10-phone-tasks");
 check(errors.length === 0, `no browser errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 ws.close();
 chrome.kill();
