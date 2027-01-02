@@ -51,7 +51,7 @@ let saves = 0;
 const SYNC_STORE = "adaptive-pomodoro-sync";
 const syncState = { busy: false, again: false, pushing: false, error: "", replaced: [],
   dirty: Boolean(JSON.parse(localStorage.getItem("adaptive-pomodoro-sync") || "null")?.dirty) };
-const syncWaiting = { timer: null };
+const syncWaiting = { timer: null, poll: null };
 const syncConfig = () => JSON.parse(localStorage.getItem(SYNC_STORE) || "null");
 const SHEET_ADDRESS = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
 (function connectFromLink() {
@@ -1434,7 +1434,7 @@ function taskCells(t, check) {
   return `<input type="checkbox" class="switch tc-check" ${check} ${t.done ? "checked" : ""} aria-label="Done">
     <div class="tc-subject">${subject ? tag(subject, "subjects") : ""}</div>
     <div class="tc-name"><b class="task-name">${esc(t.name)}</b></div>
-    <div class="tc-type">${category ? tag(category, "categories") : ""}</div>
+    <div class="tc-type">${category ? `<span class="type-full">${tag(category, "categories")}</span><span class="type-short">${tag(category)}</span>` : ""}</div>
     <div class="tc-due task-due ${overdue ? "overdue" : ""}" title="${t.due ? fullDate(t.due) : ""}">${esc(dueLabel(t.due, today()))}</div>
     <div class="tc-notes muted">${esc(t.notes ?? "")}</div>`;
 }
@@ -1960,7 +1960,8 @@ function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
   const band = 28;
   const activeCount = rows.filter((r) => r.active).length;
   const availableHour = Math.max(24, (height - header - band * (rows.length - activeCount)) / activeCount);
-  const hourH = compact ? Math.min(105, availableHour) : days.length === 1 ? availableHour : Math.min(150, availableHour);
+  // On a phone, Day and Week fill the screen height.
+  const hourH = compact || days.length === 1 ? availableHour : Math.min(150, availableHour);
   let y = header;
   for (const row of rows) { row.top = y; y += row.active ? hourH : band; }
   const yOf = (offset) => {
@@ -2750,7 +2751,7 @@ function paintSyncStatus() {
 function scheduleSync() {
   if (!syncConfig()) return;
   clearTimeout(syncWaiting.timer);
-  syncWaiting.timer = setTimeout(syncNow, 1500);
+  syncWaiting.timer = setTimeout(syncNow, 300);
 }
 
 async function callSheet(cfg, body) {
@@ -2840,6 +2841,12 @@ async function syncNow() {
     syncState.pushing = false;
     paintSyncStatus();
     if (syncState.again) { syncState.again = false; setTimeout(syncNow, 0); }
+    // While the app is on screen the next check starts a second after this one ends, so a change made on
+    // another device arrives within about one Google request of being saved there.
+    else if (document.visibilityState === "visible" && syncConfig() && !syncState.error) {
+      clearTimeout(syncWaiting.poll);
+      syncWaiting.poll = setTimeout(syncNow, 1000);
+    }
   }
 }
 
@@ -2938,7 +2945,7 @@ render();
 keepAwake();
 setInterval(pulse, 250);
 syncNow();
-// While the app is on screen it checks the Sheet every 5 seconds; a hidden app does not.
-setInterval(() => { if (document.visibilityState === "visible") syncNow(); }, 5000);
+// While the app is on screen it keeps checking the Sheet (see syncNow); this is a backstop after an error.
+setInterval(() => { if (document.visibilityState === "visible") syncNow(); }, 15000);
 window.addEventListener("focus", () => syncNow());
 window.pomodoro = { timer, ui, render, navigate, openDay, importNotion, syncState };

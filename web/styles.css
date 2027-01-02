@@ -642,3 +642,16 @@ html { overscroll-behavior-x: none; }
 .part-row { grid-template-columns: 70px 70px minmax(0, 1fr) 9rem 9rem 42px; }
 .part-to { color: var(--muted); white-space: nowrap; }
 @media (max-width: 760px) { .part-row { grid-template-columns: 64px 64px minmax(0, 1fr) 42px; } .part-row .picker { grid-column: 1 / 5; } }
+.type-short { display: none; }
+/* Phones: one line per task (tick, name, type, date); the subject's room goes to the name; a subcategory
+   shows its own name only. Calendar uses the whole screen height. */
+@media (max-width: 760px) {
+  .task-row { grid-template-columns: 16px minmax(0, 1fr) auto auto; grid-template-areas: "check name type due"; column-gap: 6px; padding: 7px 8px; }
+  .task-row .tc-subject { display: none; }
+  .task-row .tc-type { justify-self: end; }
+  .type-full { display: none; }
+  .type-short { display: inline; }
+  .task-row .tc-due { text-align: right; min-width: 0; }
+  .task-head { display: none; }
+  .month .tile { min-height: max(2.9rem, calc((100vh - 250px) / 6)); }
+}
