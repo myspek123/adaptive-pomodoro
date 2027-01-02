@@ -10,7 +10,7 @@ import { join } from "node:path";
 const [appPort, shots] = process.argv.slice(2);
 const KEY = "test-key-0123456789abcdef";
 // The stand-in keeps one copy and a revision number, and refuses an upload made on top of an older copy.
-const sheet = { rev: 0, data: null, pushes: 0 };
+const sheet = { rev: 0, data: null, pushes: 0, delay: 0 };
 const server = createServer((req, res) => {
   let body = "";
   req.on("data", (c) => { body += c; });
@@ -20,10 +20,12 @@ const server = createServer((req, res) => {
     const r = JSON.parse(body);
     const reply = r.key !== KEY ? { error: "The sync key is wrong." }
       : r.action === "pull" ? { rev: sheet.rev, data: sheet.data }
+      : r.action === "since" ? (r.rev === sheet.rev ? { rev: sheet.rev } : { rev: sheet.rev, data: sheet.data })
       : r.action === "push" ? (r.base !== sheet.rev ? { conflict: true, rev: sheet.rev, data: sheet.data }
         : (sheet.data = r.data, sheet.pushes++, { rev: ++sheet.rev })) : { error: "Unknown action." };
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify(reply));
+    // Google takes about 2 seconds per request; the timing check below imitates that.
+    setTimeout(() => res.end(JSON.stringify(reply)), sheet.delay);
   });
 });
 await new Promise((r) => server.listen(8793, "127.0.0.1", r));
@@ -66,7 +68,7 @@ const pc = await connect(pages[0]);
 const phone = await connect(second);
 await pc.send("Page.navigate", { url: `http://127.0.0.1:${appPort}/` });
 await phone.send("Page.navigate", { url: `http://localhost:${appPort}/` });
-await sleep(1500);
+await sleep(8000);
 
 // The PC already has data from before sync existed.
 await pc.run(`(() => { const now = Date.now() / 1000;
@@ -149,6 +151,29 @@ await sleep(2000);
 await phone.run(`document.querySelector("#sync-now").click()`);
 await sleep(2000);
 check(await phone.run(`!pomodoro.timer.data.tasks.some((t) => t.id === "t2")`), "a task deleted on one device is deleted on the other");
+
+// Speed: with Google's usual 2 seconds per request, a change shows on the other device within 10 seconds, no clicks.
+sheet.delay = 1900;
+await phone.send("Page.bringToFront");
+await phone.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+await pc.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+await sleep(6000);
+const started = Date.now();
+await pc.run(`pomodoro.timer.data.tasks.push({ id: "speed", name: "Speed test", subject: "", category: "", due: "", notes: "", done: false }); pomodoro.timer.save();`);
+let arrived = 0;
+for (let i = 0; i < 80 && !arrived; i++) {
+  await sleep(250);
+  if (await phone.run(`pomodoro.timer.data.tasks.some((t) => t.id === "speed")`)) arrived = (Date.now() - started) / 1000;
+}
+check(arrived > 0 && arrived <= 10, `a change on one device shows on the other by itself in ${arrived ? arrived.toFixed(1) + " seconds" : "more than 20 seconds"}`);
+sheet.delay = 0;
+
+// Once in step, devices stop sending: nothing is re-sent while nothing changes.
+{
+  const before = sheet.pushes;
+  await sleep(12000);
+  check(sheet.pushes === before, `no uploads while nothing changes (${sheet.pushes - before} in 12 seconds)`);
+}
 
 // A wrong key is reported in words.
 await phone.run(`(() => { const c = JSON.parse(localStorage.getItem("adaptive-pomodoro-sync")); c.key = "wrong-key-wrong-key"; localStorage.setItem("adaptive-pomodoro-sync", JSON.stringify(c));

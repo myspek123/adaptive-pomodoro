@@ -638,3 +638,7 @@ html { overscroll-behavior-x: none; }
   .due-count { margin-top: 1px; font-weight: 600; }
   .month .head { font-size: .85rem; padding: 0 2px; }
 }
+/* Session editor: each task of a switched block shows its start and its end. */
+.part-row { grid-template-columns: 70px 70px minmax(0, 1fr) 9rem 9rem 42px; }
+.part-to { color: var(--muted); white-space: nowrap; }
+@media (max-width: 760px) { .part-row { grid-template-columns: 64px 64px minmax(0, 1fr) 42px; } .part-row .picker { grid-column: 1 / 5; } }

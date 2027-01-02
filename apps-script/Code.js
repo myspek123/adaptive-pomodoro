@@ -23,6 +23,10 @@ function doPost(e) {
     const book = sheetBook();
     const store = storeTab(book);
     const rev = Number(store.getRange(1, 1).getValue() || 0);
+    // A quick check: only the revision number, so devices can ask often whether anything changed.
+    if (request.action === "rev") return json({ rev });
+    // The device's regular check: nothing but the revision when it already has the latest, the data when not.
+    if (request.action === "since") return Number(request.rev) === rev ? json({ rev }) : json({ rev, data: readStore(store) });
     if (request.action === "pull") return json({ rev, data: readStore(store) });
     if (request.action === "push") {
       // Only on top of the copy the device last read; otherwise it gets the newer copy to merge first.

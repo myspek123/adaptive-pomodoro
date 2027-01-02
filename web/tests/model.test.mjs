@@ -460,3 +460,14 @@ test("a long break that runs 5 minutes over delays the next long break by exactl
   env.timer.command("END BREAK");
   assert.equal(Math.round(env.timer.longWorkLeft()), env.timer.settings.long_after * 60 + 300);
 });
+
+test("raising the daily goal counts from that day; earlier streak days keep the goal they had", async () => {
+  const { goalOn } = await import("../analysis.js");
+  const settings = { daily: 60, daily_history: [["0000-00-00", 30], ["2027-01-05", 60]] };
+  const totals = { "2027-01-02": 1800, "2027-01-03": 1900, "2027-01-04": 2000, "2027-01-05": 3600 };
+  assert.equal(goalOn(settings, "2027-01-04"), 1800);
+  assert.equal(goalOn(settings, "2027-01-05"), 3600);
+  assert.deepEqual(streaks(totals, [], (d) => goalOn(settings, d), "2027-01-05"), [4, 4]);
+  // With one goal for every day the old days would not count.
+  assert.deepEqual(streaks(totals, [], 3600, "2027-01-05"), [1, 1]);
+});

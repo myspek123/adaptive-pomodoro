@@ -354,9 +354,7 @@ check(await run(`document.querySelectorAll(".timeline .day-head").length`) === 7
 check(await run(`[...document.querySelectorAll(".timeline .block .t")].some((t) => t.textContent === "Quick review")
   && ![...document.querySelectorAll(".timeline .block .t")].some((t) => t.textContent.includes(" - "))`),
   "Week blocks show the task name, not the subject or category");
-check(await run(`[...document.querySelectorAll(".timeline .break-block")].every((b) => b.getBoundingClientRect().height >= 20 || b.textContent.trim() === "")
-  && [...document.querySelectorAll(".timeline .break-block.inner")].every((b) => b.getBoundingClientRect().height < b.parentElement.getBoundingClientRect().height)`),
-  "in Week, a short break is a thin band without text instead of covering the block");
+check(await run(`!document.querySelector(".timeline .break-block")`), "Week shows no breaks");
 check(await run(`!document.querySelector("#cal-body .card, #cal-body h2")`),
   "Week view has no history list under the calendar");
 await shot("5-week");
@@ -414,6 +412,14 @@ await run(`{ const n = document.querySelector('[data-brand="name"]'); n.value = 
 check(await run(`document.title === "Adaptive Pomodoro"`), "an empty name goes back to Adaptive Pomodoro");
 await run(`document.querySelector('[name="beeps"]').value = "2"; document.querySelector("#settings-form").requestSubmit()`);
 check(await run(`pomodoro.timer.settings.beeps`) === 2, "settings save");
+await run(`window.__streak = document.querySelector('[data-page="Timer"]') && (document.querySelector('[data-page="Timer"]').click(), document.querySelector(".streak-number").textContent);
+  document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="Goals"]').click();
+  document.querySelector('[name="daily"]').value = "9:00"; document.querySelector("#settings-form").requestSubmit();`);
+check(await run(`(() => { document.querySelector('[data-page="Timer"]').click(); return document.querySelector(".streak-number").textContent === window.__streak
+  && pomodoro.timer.settings.daily === 540 && pomodoro.timer.settings.daily_history.at(-1)[1] === 540; })()`),
+  "raising the daily goal keeps the streak already earned");
+await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="Goals"]').click();
+  document.querySelector('[name="daily"]').value = "0:30"; document.querySelector("#settings-form").requestSubmit();`);
 await run(`document.querySelector('[data-page="Settings"]').click(); document.querySelector('[data-section="Appearance"]').click(); document.querySelector('[data-template="Sage"]').click()`);
 check(await run(`!pomodoro.timer.settings.look || !Object.keys(pomodoro.timer.settings.look).length`), "picking a template clears the custom changes");
 await run(`document.querySelector('[data-page="Calendar"]').click(); document.querySelector('[data-span="Month"]').click()`);
@@ -632,6 +638,11 @@ check(await run(`[...document.querySelectorAll("#list .card")].some((c) => c.que
 await run(`[...document.querySelectorAll("#list .card")].find((c) => c.querySelector(".title").textContent.endsWith("+ 1 more"))
   .querySelector(".muted").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
 check(await run(`document.querySelectorAll("dialog .part-row").length`) === 2, "the session editor lists each task of a switched block");
+check(await run(`[...document.querySelectorAll("dialog .part-row")].every((r) => /^\\d{2}:\\d{2}$/.test(r.querySelector(".part-at").value) && /^to \\d{2}:\\d{2}$/.test(r.querySelector(".part-to").textContent))`),
+  "each task of a switched block shows its start and its end");
+await run(`{ const at = document.querySelectorAll("dialog .part-at")[1]; window.__oldAt = at.value; at.value = "00:01"; at.dispatchEvent(new Event("input", { bubbles: true })); }`);
+check(await run(`document.querySelectorAll("dialog .part-to")[0].textContent === "to 00:01"`), "changing a task's start changes the end of the task before it");
+await run(`{ const at = document.querySelectorAll("dialog .part-at")[1]; at.value = window.__oldAt; at.dispatchEvent(new Event("input", { bubbles: true })); }`);
 await run(`document.querySelectorAll("dialog .part-name")[1].value = "Reading notes 2"; document.querySelector('dialog button[value="save"]').click()`);
 check(await run(`pomodoro.timer.data.sessions.some((r) => r.parts?.[1]?.task === "Reading notes 2")`), "a task inside a switched block can be renamed");
 await run(`document.querySelector('[data-page="Timer"]').click(); const t = document.querySelector("#task"); t.value = "Scratch"; t.dispatchEvent(new Event("input"));
@@ -748,8 +759,18 @@ check(await run(`(() => { const block = [...document.querySelectorAll(".timeline
   const lines = Object.fromEntries([...document.querySelectorAll(".timeline .time")].map((t) => [t.textContent, parseFloat(t.style.top) + 9]));
   const top = parseFloat(block.style.top), expected = lines["08:00"] + (lines["09:00"] - lines["08:00"]) * 10 / 60;
   return Math.abs(top - expected) < 4; })()`), "in Week a block starts at its real time even after a cluster of short blocks");
-check(await run(`!document.querySelector(".timeline .break-block.inner") && [...document.querySelectorAll(".timeline .block")].some((b) => getComputedStyle(b).backgroundImage.includes("gradient"))`),
-  "in Week a break is a darker band inside its block, under the title and time");
+check(await run(`!document.querySelector(".timeline .break-block") && ![...document.querySelectorAll(".timeline .block")].some((b) => getComputedStyle(b).backgroundImage.includes("gradient"))`),
+  "Week shows no breaks, not even inside blocks");
+await run(`document.querySelector('[data-span="Day"]').click(); pomodoro.ui.day = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10); pomodoro.render();`);
+check(await run(`(() => { const all = [...document.querySelectorAll(".timeline .break-block")];
+  return all.length >= 2 && all.every((b) => /^Break .+ · \\d{2}:\\d{2}–\\d{2}:\\d{2}$/.test(b.textContent.trim()) && b.getBoundingClientRect().height >= 20); })()`),
+  "Day shows every break with its length and times, at least one line tall");
+check(await run(`(() => { const inner = [...document.querySelectorAll(".timeline .break-block.inner")];
+  return inner.every((b) => { const r = b.getBoundingClientRect(); const block = [...document.querySelectorAll(".timeline .block")].find((x) => x.dataset.edit === b.dataset.edit);
+    const t = block.querySelector(".t").getBoundingClientRect(); return r.top >= t.bottom && r.bottom <= block.getBoundingClientRect().bottom + 1; }); })()`),
+  "in Day a break inside a block sits below its title and inside the block");
+await shot("22-day-breaks");
+await run(`document.querySelector('[data-span="Week"]').click()`);
 check(await run(`(() => { const lab = pomodoro.timer.data.tasks.find((t) => t.name === "Lab Report"); pomodoro.ui.day = lab.due; pomodoro.render();
   const chip = [...document.querySelectorAll(".due-grid .due-chip")].find((c) => c.textContent.includes("Lab Report"));
   return lab.done && lab.due < pomodoro.timer.data.tasks.find((t) => t.name === "Bibliography").due && chip?.querySelector(".chip-check").checked; })()`),
@@ -886,7 +907,10 @@ for (const page of ["Timer", "Calendar"]) {
   await shot(`6-phone-${page.toLowerCase()}`);
 }
 await run(`document.querySelector('[data-span="Day"]').click()`);
-check(await run(shortSessionFits), "Day view keeps a four-minute session readable on a phone");
+// Blocks this test created "now" can share the row when it runs in the afternoon; then the block is narrower by design.
+check(await run(`(() => { const q = [...document.querySelectorAll(".timeline .block")].find((i) => i.title.includes("Quick review")).getBoundingClientRect();
+  const shared = [...document.querySelectorAll(".timeline .block")].some((b) => { const r = b.getBoundingClientRect(); return r !== q && r.left !== q.left && r.bottom > q.top && r.top < q.bottom; });
+  return shared || ${shortSessionFits}; })()`), "Day view keeps a four-minute session readable on a phone");
 check(await run(`document.querySelector(".timeline").getBoundingClientRect().top < 260
   && document.documentElement.scrollWidth <= innerWidth + 1`), "compact phone controls leave room for the Day timeline");
 await shot("7-phone-day");

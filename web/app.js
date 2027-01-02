@@ -1,5 +1,5 @@
 import {
-  addDays, clock, dailyTotals, daysBetween, partsOf, planDays, dayBlocks, dayWindow, focusText, fullDate, hhmm, isoDate, localDay,
+  addDays, clock, dailyTotals, daysBetween, goalOn, partsOf, planDays, dayBlocks, dayWindow, focusText, fullDate, hhmm, isoDate, localDay,
   occurrences, parseDay, ranked, streaks, today, weekStart,
 } from "./analysis.js";
 import { ALERT_TONES, alertPreferences, BEEP_SPEEDS, COLORS, normalize, Timer, uid } from "./model.js";
@@ -49,7 +49,8 @@ let tracking = null;
 let saves = 0;
 // Sync settings stay on this device: the Sheet's web address, the key and when it last synced.
 const SYNC_STORE = "adaptive-pomodoro-sync";
-const syncState = { busy: false, again: false, error: "", replaced: [] };
+const syncState = { busy: false, again: false, pushing: false, error: "", replaced: [],
+  dirty: Boolean(JSON.parse(localStorage.getItem("adaptive-pomodoro-sync") || "null")?.dirty) };
 const syncWaiting = { timer: null };
 const syncConfig = () => JSON.parse(localStorage.getItem(SYNC_STORE) || "null");
 const SHEET_ADDRESS = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
@@ -90,6 +91,7 @@ const store = {
     completeParents(data);
     if (tracking) tracking = stampChanges(data, tracking, Date.now() / 1000);
     saves++;
+    syncState.dirty = true;
     localStorage.setItem(KEY, JSON.stringify(data));
     scheduleSync();
   },
@@ -619,8 +621,9 @@ function openSwitch() {
 function streakHtml() {
   const totals = dailyTotals(liveSessions());
   const day = today();
-  const goal = settings().daily * 60;
-  const [current, longest] = streaks(totals, data().rests, goal, day);
+  const goalFor = (d) => goalOn(settings(), d);
+  const goal = goalFor(today());
+  const [current, longest] = streaks(totals, data().rests, goalFor, day);
   const done = totals[day] ?? 0;
   const plural = (n) => `${n} day${n === 1 ? "" : "s"}`;
   let status = `${focusText(goal - done)} left today to keep the streak.`;
@@ -1133,8 +1136,11 @@ document.addEventListener("keydown", (e) => {
 dialog.addEventListener("close", closeCalendar);
 
 function partRow(p, i) {
+  // Each task of a switched work block: its start (editable, except the first) and its end, which is where the
+  // next task starts, or where the block ends.
   return `<div class="part-row" data-task-id="${esc(p.task_id ?? "")}">
     <input class="field part-at" value="${p.at ? hhmm(p.at) : ""}" aria-label="From" ${i === 0 ? "disabled" : ""}>
+    <span class="part-to" aria-label="To">${p.to ? `to ${hhmm(p.to)}` : ""}</span>
     <input class="field part-name" value="${esc(p.task ?? "")}" aria-label="Task">
     ${picker("subjects", "subject", p.subject ?? "", `p${i}-`)}${picker("categories", "category", p.category ?? "", `p${i}-`)}
     ${i === 0 ? "<span></span>" : '<button type="button" class="btn icon" data-remove-part title="Delete this task" aria-label="Delete this task">🗑️</button>'}</div>`;
@@ -1145,7 +1151,7 @@ function editSession(row) {
   const mixed = row.parts?.length > 1;
   const link = { name: row.task ?? "", id: row.task_id ?? "" };
   formDialog("Edit session", [
-    ...(mixed ? [["parts", "Tasks", row.parts, { parts: true }]] : [
+    ...(mixed ? [["parts", "Tasks", partsOf(row), { parts: true }]] : [
       ["task", "Task", row.task, { suggest: true }],
       ["subject", "Subject", row.subject, { picker: "subjects" }],
       ["category", "Category", row.category, { picker: "categories" }]]),
@@ -1212,6 +1218,21 @@ function editSession(row) {
   }, () => { data().sessions.splice(data().sessions.indexOf(row), 1); },
   timer.lastSession()?.id === row.id ? { label: "Continue this work", run: askToContinue } : null);
   taskSuggestions(link);
+  const partList = dialog.querySelector("#f-parts");
+  if (partList) {
+    const ends = () => {
+      const rows = [...partList.querySelectorAll(".part-row")];
+      const blockEnd = (/(\d{1,2}:\d{2})\s*$/.exec(dialog.querySelector("#f-end")?.value ?? "") ?? [])[1] ?? "";
+      rows.forEach((r, n) => {
+        const next = rows[n + 1]?.querySelector(".part-at").value.trim() ?? blockEnd;
+        r.querySelector(".part-to").textContent = next ? `to ${next}` : "";
+      });
+    };
+    partList.addEventListener("input", ends);
+    partList.addEventListener("click", () => setTimeout(ends, 0));
+    dialog.querySelector("#f-end")?.addEventListener("input", ends);
+    ends();
+  }
 }
 
 const WEEKDAYS = ["M", "T", "W", "T", "F", "S", "S"];
@@ -1691,7 +1712,7 @@ function monthView() {
     const day = addDays(gridFirst, n);
     const outside = day < first || day > last;
     const seconds = show === "Deadlines" ? 0 : totals[day] ?? 0;
-    const share = Math.min(1, seconds / (settings().daily * 60));
+    const share = Math.min(1, seconds / goalOn(settings(), day));
     const scheduled = day >= today() && gridPlans.some((p) => localDay(p.start) === day && !p.done);
     // Worked days are sage green, deeper the closer they come to the daily goal; planned days a soft clay.
     const color = seconds ? `color-mix(in srgb, #9caf88 ${Math.round(20 + 22 * share)}%, var(--panel))`
@@ -1996,10 +2017,11 @@ function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
         const top = yOf(block.start - begin);
         const when = `${hhmm(block.start)}–${hhmm(block.end)}`;
         const length = focusText(block.end - block.start);
-        const room = days.length > 1 ? 6 : 22;
-        addEvent(top, yOf(block.end - begin), room, (left, w, top, height) =>
-          parts.push(`<div class="break-block ${height < 20 ? "thin" : ""}" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
-          style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;background:${calmBreak(rowColor(row))};border-color:transparent;color:var(--ink)">${height < 20 ? "" : `Break ${length} · ${when}`}</div>`));
+        // Week shows no breaks; Day shows every break with its text, taller than real when it is short.
+        if (days.length > 1) continue;
+        addEvent(top, yOf(block.end - begin), 22, (left, w, top, height) =>
+          parts.push(`<div class="break-block" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
+          style="left:${left}px;width:${w}px;top:${top}px;height:${height}px;background:${calmBreak(rowColor(row))};border-color:transparent;color:var(--ink)">Break ${length} · ${when}</div>`));
         continue;
       }
       if (!sessions.has(row.id)) sessions.set(row.id, { row, start: block.start, end: block.end, inner: [] });
@@ -2017,18 +2039,10 @@ function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
       const span = `${hhmm(row.start)}–${row.live ? "now" : hhmm(row.end)}`;
       const detail = `${span} · ${focusText(row.actual)}`;
       // Just tall enough for one line; a block under 40 px shows its name and time side by side.
-      addEvent(yOf(start - begin), yOf(end - begin), 24, (left, w, displayTop, height) => {
-        // Long breaks in Day view get their own labelled band; all others are darker bands inside the block.
-        const labelled = [];
-        const banded = [];
-        for (const b of inner) {
-          const real = yOf(b.end - begin) - yOf(b.start - begin);
-          (days.length === 1 && real >= 20 && w >= 160 ? labelled : banded).push(b);
-        }
-        const bands = (top, h) => banded.map((b) => {
-          const a = yOf(b.start - begin) - top;
-          return [Math.max(0, a), Math.min(h, Math.max(yOf(b.end - begin) - top, a + 2))];
-        }).filter(([a, z]) => z > a && a < h);
+      const shownBreaks = days.length === 1 ? inner : [];
+      addEvent(yOf(start - begin), yOf(end - begin), shownBreaks.length ? 44 + shownBreaks.length * 24 : 24, (left, w, displayTop, height) => {
+        const labelled = shownBreaks;
+        const bands = () => [];
         const stripes = partsOf(row);
         if (stripes.length) {
           for (const p of stripes) {
@@ -2046,13 +2060,32 @@ function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
             style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;${calmBlock(cat.color, bands(displayTop, height))}">
             <div class="block-heading"><div class="t">${esc(name)}</div></div><div class="l">${detail}</div></div>`);
         }
-        for (const b of labelled) {
+        // Day: every break gets its own band with its text, at least one line tall, in time order, below the title
+        // and never overlapping the next one; when short breaks are enlarged they are pushed back inside the block.
+        const place = labelled.map((b) => {
+          const top = Math.max(displayTop + 40, yOf(b.start - begin));
+          return { b, top, bottom: Math.max(top + 22, yOf(b.end - begin)) };
+        });
+        for (let n = 1; n < place.length; n++) {
+          if (place[n].top < place[n - 1].bottom + 2) {
+            const size = place[n].bottom - place[n].top;
+            place[n].top = place[n - 1].bottom + 2;
+            place[n].bottom = place[n].top + size;
+          }
+        }
+        let limit = displayTop + height - 2;
+        for (let n = place.length - 1; n >= 0; n--) {
+          if (place[n].bottom > limit) {
+            const size = Math.min(place[n].bottom - place[n].top, Math.max(22, limit - (displayTop + 40)));
+            place[n].bottom = limit;
+            place[n].top = limit - size;
+          }
+          limit = place[n].top - 2;
+        }
+        for (const { b, top, bottom } of place) {
           const when = `${hhmm(b.start)}–${hhmm(b.end)}`;
           const length = focusText(b.end - b.start);
-          // A long break in Day view: its own labelled band, kept clear of the block's title.
-          const top = Math.max(displayTop + (height < 40 ? 22 : 40), yOf(b.start - begin));
-          const bottom = Math.min(displayTop + height - 2, yOf(b.end - begin));
-          if (bottom - top >= 20) parts.push(`<div class="break-block inner" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
+          parts.push(`<div class="break-block inner" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
             style="left:${left + 6}px;width:${w - 12}px;top:${top}px;height:${bottom - top}px;background:${calmBreak(cat.color)};border-color:transparent;color:var(--ink)">Break ${length} · ${when}</div>`);
         }
       });
@@ -2152,7 +2185,7 @@ function insightsView(target) {
   const change = thisWeek - lastWeekSoFar;
   parts.push(card("This week", `${hm(thisWeek)} of ${hm(goalWeek)}`,
     `${Math.round(100 * thisWeek / goalWeek)}% of the weekly goal · ${change >= 0 ? "+" : "−"}${hm(Math.abs(change))} compared with this point last week`));
-  parts.push(card("Today", `${hm(totals[day] ?? 0)} of ${hm(settings().daily * 60)}`));
+  parts.push(card("Today", `${hm(totals[day] ?? 0)} of ${hm(goalOn(settings(), day))}`));
   // 2. Daily average.
   const avg7 = sum(addDays(day, -6), day) / 7;
   const avg28 = sum(addDays(day, -27), day) / 28;
@@ -2585,6 +2618,14 @@ function settingsView() {
       main.querySelector("#errors").innerHTML = problems.map(esc).join("<br>");
       return;
     }
+    // A new daily goal counts from today; earlier days keep the goal they had, so past streak days stay.
+    // If today's goal is already reached, the new goal starts tomorrow, so today's streak day is kept.
+    if (proposed.daily !== settings().daily) {
+      const history = settings().daily_history?.length ? [...settings().daily_history] : [["0000-00-00", settings().daily]];
+      const reached = (dailyTotals(liveSessions())[today()] ?? 0) >= goalOn(settings(), today());
+      const from = reached ? addDays(today(), 1) : today();
+      proposed.daily_history = [...history.filter(([day]) => day < from), [from, proposed.daily]];
+    }
     Object.assign(settings(), proposed);
     timer.save();
     keepAwake();
@@ -2696,7 +2737,7 @@ function syncStatusText() {
   // One line: when this device last synced, or why it could not.
   const cfg = syncConfig();
   if (!cfg) return "Not connected. Paste the web address and key from your Google Sheet set-up.";
-  if (syncState.busy) return "Syncing...";
+  if (syncState.pushing) return "Syncing...";
   if (syncState.error) return `Sync failed: ${syncState.error}`;
   return cfg.lastSync ? `Last synced ${dateTimeText(cfg.lastSync)}` : "Connected. Waiting for the first sync.";
 }
@@ -2709,7 +2750,7 @@ function paintSyncStatus() {
 function scheduleSync() {
   if (!syncConfig()) return;
   clearTimeout(syncWaiting.timer);
-  syncWaiting.timer = setTimeout(syncNow, 6000);
+  syncWaiting.timer = setTimeout(syncNow, 1500);
 }
 
 async function callSheet(cfg, body) {
@@ -2731,53 +2772,84 @@ async function callSheet(cfg, body) {
 }
 
 function withoutDeviceSettings(d) {
-  const copy = { ...d, settings: { ...(d.settings ?? {}) } };
+  // The content two copies share, written the same way whatever order their fields are in:
+  // without this-device settings and without the change times, so equal data always compares equal.
+  const copy = normalize(d);
   DEVICE_SETTINGS.forEach((key) => delete copy.settings[key]);
-  return JSON.stringify(copy);
+  delete copy.meta;
+  const sorted = (value) => (Array.isArray(value) ? value.map(sorted)
+    : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, sorted(value[key])])) : value);
+  return JSON.stringify(sorted(copy));
 }
 
 async function syncNow() {
+  // One request whenever possible (each takes Google about 2 seconds):
+  //  - changes made here are sent at once, on top of the Sheet revision this device last saw;
+  //  - otherwise the regular check asks "anything newer than my revision?" and gets the data back in the same answer.
+  // The first sync on a device reads everything and drops its own copies of things the Sheet already has.
   const cfg = syncConfig();
   if (!cfg) return;
   if (syncState.busy) { syncState.again = true; return; }
   clearTimeout(syncWaiting.timer);
   syncWaiting.timer = null;
   syncState.busy = true;
-  paintSyncStatus();
   const failedBefore = Boolean(syncState.error);
   try {
+    let known = cfg.lastSync && Number.isFinite(cfg.rev) ? cfg.rev : null;
     for (let attempt = 0; attempt < 4; attempt++) {
-      const savesAtStart = saves;
-      const pulled = await callSheet(cfg, { action: "pull" });
-      // A change made while the Sheet was answering is merged on the next round.
-      if (saves !== savesAtStart) continue;
-      if (!cfg.lastSync && pulled.data) {
-        const { removed } = dedupeFirstSync(timer.data, pulled.data);
-        if (removed) setNotice(`${removed} item${removed === 1 ? " was" : "s were"} already in the Google Sheet and appear only once.`);
+      if (known === null) {
+        const pulled = await callSheet(cfg, { action: "pull" });
+        if (!cfg.lastSync && pulled.data) {
+          const { removed } = dedupeFirstSync(timer.data, pulled.data);
+          if (removed) setNotice(`${removed} item${removed === 1 ? " was" : "s were"} already in the Google Sheet and appear only once.`);
+        }
+        takeRemote(pulled.data, cfg);
+        known = pulled.rev;
+        if (pulled.data && !syncState.dirty) break;
+        syncState.dirty = true;
+        continue;
       }
-      const { merged, replaced } = pulled.data ? merge(timer.data, pulled.data, cfg.lastSync ?? 0) : { merged: timer.data, replaced: [] };
-      applyMerged(merged);
-      if (replaced.length) showReplaced(replaced);
-      if (pulled.data && withoutDeviceSettings(timer.data) === withoutDeviceSettings(pulled.data)) { finishSync(cfg); return; }
-      const pushed = await callSheet(cfg, { action: "push", base: pulled.rev, data: timer.data });
-      if (pushed.conflict) continue;
-      finishSync(cfg);
-      return;
+      if (syncState.dirty) {
+        syncState.pushing = true;
+        paintSyncStatus();
+        const savesAtSend = saves;
+        const pushed = await callSheet(cfg, { action: "push", base: known, data: timer.data });
+        if (pushed.conflict) {
+          // Another device got there first: merge its copy, then send the result.
+          takeRemote(pushed.data, cfg);
+          known = pushed.rev;
+          continue;
+        }
+        known = pushed.rev;
+        if (saves === savesAtSend) syncState.dirty = false;
+        break;
+      }
+      const reply = await callSheet(cfg, { action: "since", rev: known });
+      if (reply.data) takeRemote(reply.data, cfg);
+      known = reply.rev;
+      if (!syncState.dirty) break;
     }
-    throw new Error("another device kept changing the data. It will try again in a minute.");
+    if (syncState.dirty && known !== null) syncState.again = true;
+    syncState.error = "";
+    localStorage.setItem(SYNC_STORE, JSON.stringify({ ...syncConfig(), lastSync: Date.now() / 1000, rev: known, dirty: syncState.dirty }));
   } catch (error) {
     syncState.error = error.message;
     if (!failedBefore) setNotice(`Google Sheet sync failed: ${error.message}`);
   } finally {
     syncState.busy = false;
+    syncState.pushing = false;
     paintSyncStatus();
-    if (syncState.again) { syncState.again = false; syncNow(); }
+    if (syncState.again) { syncState.again = false; setTimeout(syncNow, 0); }
   }
 }
 
-function finishSync(cfg) {
-  syncState.error = "";
-  localStorage.setItem(SYNC_STORE, JSON.stringify({ ...cfg, lastSync: Date.now() / 1000 }));
+function takeRemote(remote, cfg) {
+  // Merge the Sheet's copy into this device's; anything this device has that the Sheet lacks still needs sending.
+  if (!remote) { syncState.dirty = true; return; }
+  const { merged, replaced } = merge(timer.data, remote, cfg.lastSync ?? 0);
+  applyMerged(merged);
+  if (replaced.length) showReplaced(replaced);
+  if (withoutDeviceSettings(timer.data) !== withoutDeviceSettings(remote)) syncState.dirty = true;
 }
 
 function applyMerged(merged) {
@@ -2866,5 +2938,7 @@ render();
 keepAwake();
 setInterval(pulse, 250);
 syncNow();
-setInterval(() => { if (document.visibilityState === "visible") syncNow(); }, 60000);
-window.pomodoro = { timer, ui, render, navigate, openDay, importNotion };
+// While the app is on screen it checks the Sheet every 5 seconds; a hidden app does not.
+setInterval(() => { if (document.visibilityState === "visible") syncNow(); }, 5000);
+window.addEventListener("focus", () => syncNow());
+window.pomodoro = { timer, ui, render, navigate, openDay, importNotion, syncState };

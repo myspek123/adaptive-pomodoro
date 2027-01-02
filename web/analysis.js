@@ -151,7 +151,16 @@ export function occurrences(data, first, last) {
   return result;
 }
 
+export function goalOn(settings, day) {
+  // The daily goal that applied on a day: a change counts from the day it was made, earlier days keep their goal.
+  const history = settings.daily_history ?? [];
+  let minutes = history.length ? history[0][1] : settings.daily;
+  for (const [from, value] of history) if (from <= day) minutes = value;
+  return minutes * 60;
+}
+
 export function streaks(totals, rests, goal, todayIso) {
+  // goal is seconds, or a function giving each day's goal in seconds.
   const rested = new Set(rests);
   const tracked = Object.keys(totals).sort();
   if (!tracked.length) return [0, 0];
@@ -159,7 +168,7 @@ export function streaks(totals, rests, goal, todayIso) {
   let longest = 0;
   for (let day = tracked[0]; day <= todayIso; day = addDays(day, 1)) {
     if (rested.has(day)) continue;
-    if ((totals[day] ?? 0) >= goal) {
+    if ((totals[day] ?? 0) >= (typeof goal === "function" ? goal(day) : goal)) {
       current += 1;
       longest = Math.max(longest, current);
     } else if (day < todayIso) {
