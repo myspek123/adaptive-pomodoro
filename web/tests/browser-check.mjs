@@ -254,6 +254,11 @@ check(await run(`(() => { const week = document.querySelector("#list .history-mo
     && week.getBoundingClientRect().left > week.closest(".history-month").getBoundingClientRect().left + 20; })()`),
   "each month lists its weeks, Monday to Sunday, as folded indented rows");
 await shot("13a-history-weeks");
+check(await run(`(() => { const span = [...document.querySelectorAll("#list .history-week")].filter((w) => /December .* – January /.test(w.querySelector("summary").textContent));
+  if (span.length < 2) return "no week crossing months in the sample" === "";
+  const count = (w) => w.querySelectorAll(".history-day").length;
+  return count(span[0]) === count(span[1]); })()`),
+  "a week crossing into another month shows all its days under both months");
 await run(`document.querySelector("#list .history-month[open] .history-week summary").click()`);
 await sleep(450);
 check(await run(`(() => { const week = document.querySelector("#list .history-month[open] .history-week");
@@ -743,6 +748,8 @@ check(await run(`(() => { const block = [...document.querySelectorAll(".timeline
   const lines = Object.fromEntries([...document.querySelectorAll(".timeline .time")].map((t) => [t.textContent, parseFloat(t.style.top) + 9]));
   const top = parseFloat(block.style.top), expected = lines["08:00"] + (lines["09:00"] - lines["08:00"]) * 10 / 60;
   return Math.abs(top - expected) < 4; })()`), "in Week a block starts at its real time even after a cluster of short blocks");
+check(await run(`!document.querySelector(".timeline .break-block.inner") && [...document.querySelectorAll(".timeline .block")].some((b) => getComputedStyle(b).backgroundImage.includes("gradient"))`),
+  "in Week a break is a darker band inside its block, under the title and time");
 check(await run(`(() => { const lab = pomodoro.timer.data.tasks.find((t) => t.name === "Lab Report"); pomodoro.ui.day = lab.due; pomodoro.render();
   const chip = [...document.querySelectorAll(".due-grid .due-chip")].find((c) => c.textContent.includes("Lab Report"));
   return lab.done && lab.due < pomodoro.timer.data.tasks.find((t) => t.name === "Bibliography").due && chip?.querySelector(".chip-check").checked; })()`),

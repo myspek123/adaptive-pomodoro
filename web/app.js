@@ -715,19 +715,22 @@ document.addEventListener("visibilitychange", () => {
 function historyView(target) {
   // Grouped by month (the latest open, older ones folded), then by week and day, each with its work time.
   const months = groupedHistory(liveSessions());
+  const allDays = new Map(months.flatMap(([, days]) => days));
   target.innerHTML = `<h2>History</h2>${months.length ? "" : '<p class="muted">No work sessions yet.</p>'}
     <div id="list">${months.map(([month, days], i) => `<details class="history-month" ${i === 0 ? "open" : ""}>
       <summary><span>${parseDay(`${month}-01`).toLocaleString("en-GB", { month: "long", year: "numeric" })}</span>
         <b>${focusText(days.reduce((sum, [, rows]) => sum + workOf(rows), 0))}</b></summary>
-      ${weekGroups(days)}</details>`).join("")}</div>`;
+      ${weekGroups(days, allDays)}</details>`).join("")}</div>`;
   bindSessionList(target.querySelector("#list"));
 }
 
-function weekGroups(days) {
+function weekGroups(days, allDays) {
   // Inside a month: one folded row per week (Monday to Sunday) with its work time; click it to see the days.
-  const weeks = new Map();
-  for (const [day, rows] of days) weeks.set(weekStart(day), [...(weeks.get(weekStart(day)) ?? []), [day, rows]]);
-  return [...weeks].map(([monday, list]) => `<details class="history-week">
+  // A week that crosses into another month is shown whole under both months, all seven days, until it ends.
+  const mondays = [...new Set(days.map(([day]) => weekStart(day)))];
+  const weeks = mondays.map((monday) => [monday, Array.from({ length: 7 }, (_, i) => addDays(monday, 6 - i))
+    .filter((day) => allDays.has(day)).map((day) => [day, allDays.get(day)])]);
+  return weeks.map(([monday, list]) => `<details class="history-week">
     <summary><span>${longDate(monday)} – ${longDate(addDays(monday, 6))}</span>
       <b>${focusText(list.reduce((sum, [, rows]) => sum + workOf(rows), 0))}</b></summary>
     ${dayGroups(list)}</details>`).join("");
@@ -1665,6 +1668,12 @@ function openDay(day) {
   render();
 }
 
+function shortTime(seconds) {
+  // Month days on a phone: "45m" or "1h10", short enough to sit under the date.
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h${pad(minutes % 60)}`;
+}
+
 function monthView() {
   const d = parseDay(ui.day);
   const first = isoDate(new Date(d.getFullYear(), d.getMonth(), 1));
@@ -1691,7 +1700,7 @@ function monthView() {
     return `<div class="tile ${day === today() ? "today" : ""} ${seconds ? "worked" : ""} ${scheduled && !seconds ? "planned" : ""} ${outside ? "outside" : ""}" data-day="${day}"
       title="${seconds ? `${focusText(seconds)} worked` : scheduled ? "Planned" : ""}" style="background:${color}">
       <div class="n">${Number(day.slice(8))}${rest}</div>
-      ${seconds ? `<div class="m">${focusText(seconds)}</div>` : ""}${show === "Work" ? "" : dueChips(day, 3) + dueCount(day)}</div>`;
+      ${seconds ? `<div class="m"><span class="m-long">${focusText(seconds)}</span><span class="m-short">${shortTime(seconds)}</span></div>` : ""}${show === "Work" ? "" : dueChips(day, 3) + dueCount(day)}</div>`;
   }).join("");
   // Month history: focus time grouped by subject, by category and by activity.
   const bySubject = new Map();
@@ -1878,9 +1887,14 @@ function timeline(days) {
   window.onresize = () => { if (document.getElementById("timeline") === box) draw(); };
 }
 
-function calmBlock(color) {
+function calmBlock(color, bands = []) {
   // A calm work block: a soft tint of the subject color with a thin stripe of the full color, and dark text.
-  return `background:color-mix(in srgb, ${esc(color)} 58%, var(--panel));border-left:4px solid ${esc(color)};color:var(--ink)`;
+  // Breaks are darker bands across the block at their real times, drawn under the text so nothing is covered.
+  const base = `color-mix(in srgb, ${esc(color)} 58%, var(--panel))`;
+  const rest = `color-mix(in srgb, ${esc(darker(color, 0.3))} 80%, var(--panel))`;
+  const stops = bands.flatMap(([a, z]) => [`${base} ${a}px`, `${rest} ${a}px`, `${rest} ${z}px`, `${base} ${z}px`]);
+  const fill = stops.length ? `linear-gradient(to bottom, ${base} 0, ${stops.join(", ")}, ${base} 100%)` : base;
+  return `background:${fill};border-left:4px solid ${esc(color)};color:var(--ink)`;
 }
 
 function calmBreak(color) {
@@ -2004,6 +2018,17 @@ function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
       const detail = `${span} · ${focusText(row.actual)}`;
       // Just tall enough for one line; a block under 40 px shows its name and time side by side.
       addEvent(yOf(start - begin), yOf(end - begin), 24, (left, w, displayTop, height) => {
+        // Long breaks in Day view get their own labelled band; all others are darker bands inside the block.
+        const labelled = [];
+        const banded = [];
+        for (const b of inner) {
+          const real = yOf(b.end - begin) - yOf(b.start - begin);
+          (days.length === 1 && real >= 20 && w >= 160 ? labelled : banded).push(b);
+        }
+        const bands = (top, h) => banded.map((b) => {
+          const a = yOf(b.start - begin) - top;
+          return [Math.max(0, a), Math.min(h, Math.max(yOf(b.end - begin) - top, a + 2))];
+        }).filter(([a, z]) => z > a && a < h);
         const stripes = partsOf(row);
         if (stripes.length) {
           for (const p of stripes) {
@@ -2013,36 +2038,22 @@ function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
             const pTitle = sessionTitle({ ...p, parts: null });
             const pName = days.length > 1 ? p.task || pTitle : pTitle;
             parts.push(`<div class="block stripe ${pBottom - pTop < 40 ? "short" : ""}" data-edit="${esc(row.id)}" title="${esc(pTitle)} · ${focusText(p.work)}"
-              style="left:${left}px;width:${w}px;top:${pTop}px;height:${pBottom - pTop}px;${calmBlock(rowColor(p))}">
+              style="left:${left}px;width:${w}px;top:${pTop}px;height:${pBottom - pTop}px;${calmBlock(rowColor(p), bands(pTop, pBottom - pTop))}">
               <div class="block-heading"><div class="t">${esc(pName)}</div></div><div class="l">${hhmm(p.from)}–${row.live && p === stripes.at(-1) ? "now" : hhmm(p.to)} · ${focusText(p.work)}</div></div>`);
           }
         } else {
           parts.push(`<div class="block ${height < 40 ? "short" : ""}" data-edit="${esc(row.id)}" title="${esc(title)} · ${detail}"
-            style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;${calmBlock(cat.color)}">
+            style="left:${left}px;width:${w}px;top:${displayTop}px;height:${height}px;${calmBlock(cat.color, bands(displayTop, height))}">
             <div class="block-heading"><div class="t">${esc(name)}</div></div><div class="l">${detail}</div></div>`);
         }
-        for (const b of inner) {
+        for (const b of labelled) {
           const when = `${hhmm(b.start)}–${hhmm(b.end)}`;
           const length = focusText(b.end - b.start);
-          // A break keeps its real size. Only a break tall enough for a line of text is labelled and kept clear of
-          // the block's title; a short one is a thin band at its real time (details in its tooltip).
-          // A break never covers the block's title or time. In Week, or when it is short, it is a narrow mark on the
-          // block's right edge at its real time and length (details in its tooltip). In Day a long break is labelled.
-          const real = yOf(b.end - begin) - yOf(b.start - begin);
-          const labelled = days.length === 1 && real >= 20 && w >= 160;
-          if (labelled) {
-            const top = Math.max(displayTop + (height < 40 ? 22 : 40), yOf(b.start - begin));
-            const bottom = Math.min(displayTop + height - 2, yOf(b.end - begin));
-            if (bottom - top >= 20) {
-              parts.push(`<div class="break-block inner" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
-                style="left:${left + 6}px;width:${w - 12}px;top:${top}px;height:${bottom - top}px;background:${calmBreak(cat.color)};border-color:transparent;color:var(--ink)">Break ${length} · ${when}</div>`);
-              continue;
-            }
-          }
-          const top = Math.max(displayTop + 1, yOf(b.start - begin));
-          const bottom = Math.min(displayTop + height - 1, Math.max(yOf(b.end - begin), top + 3));
-          if (bottom > top) parts.push(`<div class="break-block inner mark" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
-            style="left:${left + w - 7}px;width:5px;top:${top}px;height:${bottom - top}px;background:${darker(cat.color, 0.35)}"></div>`);
+          // A long break in Day view: its own labelled band, kept clear of the block's title.
+          const top = Math.max(displayTop + (height < 40 ? 22 : 40), yOf(b.start - begin));
+          const bottom = Math.min(displayTop + height - 2, yOf(b.end - begin));
+          if (bottom - top >= 20) parts.push(`<div class="break-block inner" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
+            style="left:${left + 6}px;width:${w - 12}px;top:${top}px;height:${bottom - top}px;background:${calmBreak(cat.color)};border-color:transparent;color:var(--ink)">Break ${length} · ${when}</div>`);
         }
       });
     }
