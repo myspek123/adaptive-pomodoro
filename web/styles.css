@@ -574,3 +574,34 @@ html { overscroll-behavior-x: none; }
 @media (max-width: 760px) { .hint { display: none; } }
 /* A short break is a thin band at its real size, without text; hover shows its times. */
 .break-block.thin { padding: 0; border-radius: 2px; line-height: 0; }
+/* Suggestions: a subtask's name uses the subject's space too, and wraps instead of being cut off. */
+.suggest-item.sub .sg-subject { display: none; }
+.suggest-item.sub .sg-name { grid-column: 1 / 3; white-space: normal; overflow: visible; }
+/* Calendar: a break inside a block is a narrow mark on its right edge, never over the title or time. */
+.break-block.mark { border: 0; border-radius: 2px; padding: 0; z-index: 2; }
+/* Phones: everything a size smaller (text never under 14 px), tighter spacing, names that wrap. */
+@media (max-width: 760px) {
+  :root { font-size: calc(var(--size, 16px) * .875); }
+  h1 { font-size: 1.5rem; margin: 2px 0 8px; }
+  h2 { font-size: 1.15rem; margin: 12px 0 6px; }
+  .card { padding: 8px 10px; margin-bottom: 4px; gap: 8px; }
+  .btn { min-height: 38px; padding: 6px 12px; }
+  .tag { padding: 1px 7px; }
+  .task-row { grid-template-columns: 22px minmax(0, 1fr) auto; grid-template-areas: "check name due" ". subject type" ". notes notes"; column-gap: 10px; row-gap: 4px; }
+  .task-row > * { white-space: normal; }
+  .task-row .tc-name { overflow: visible; line-height: 1.3; }
+  .task-row .tc-due { white-space: nowrap; }
+  .task-row .tc-subject, .task-row .tc-type { overflow: hidden; }
+  .subtask-row { margin-left: 16px; padding: 6px 10px; }
+  .history-day { margin: 10px 0 4px; }
+  .month { gap: 2px; }
+  .month .tile { min-height: 3.6rem; padding: 3px 4px; }
+  .tile .n { font-size: 1rem; }
+  .tile .m, .due-count { font-size: max(14px, .8rem); }
+  .timer-card { gap: 8px; }
+  .digits { font-size: clamp(52px, 18vw, 84px); }
+  .streak-number { font-size: 1.6rem; }
+  .suggest-item { grid-template-columns: minmax(0, 1fr) auto; }
+  .suggest-item .sg-subject { display: none; }
+  .suggest-item .sg-name, .suggest-item.sub .sg-name { grid-column: 1; white-space: normal; }
+}

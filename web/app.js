@@ -1576,8 +1576,10 @@ function importNotion(text) {
 
 function calendarView() {
   const span = ui.span;
-  const first = span === "Week" ? weekStart(ui.day) : ui.day;
-  const days = Array.from({ length: span === "Week" ? 7 : 1 }, (_, index) => addDays(first, index));
+  // On a phone, Week shows three days at a time so each column has room.
+  const narrow = matchMedia("(max-width: 600px)").matches;
+  const first = span === "Week" ? (narrow ? ui.day : weekStart(ui.day)) : ui.day;
+  const days = Array.from({ length: span === "Week" ? (narrow ? 3 : 7) : 1 }, (_, index) => addDays(first, index));
   const date = parseDay(ui.day);
   const title = span === "Month" ? date.toLocaleString("en-GB", { month: "long", year: "numeric" })
     : span === "Week" ? `${fullDate(first).slice(0, first.slice(0, 4) === days.at(-1).slice(0, 4) ? 5 : 10)}–${fullDate(days.at(-1))}`
@@ -1590,7 +1592,7 @@ function calendarView() {
         <h1 class="period-title" title="${title}">${title}</h1>
         <button class="btn interval-arrow" data-move="1" aria-label="Next ${span.toLowerCase()}" title="Next ${span.toLowerCase()}"><span aria-hidden="true"></span></button>
         <div class="calendar-views" role="group" aria-label="Calendar view">
-          ${["Day", "Week", "Month"].map((view) => `<button class="view-button" data-span="${view}" aria-pressed="${view === span}">${view}</button>`).join("")}
+          ${["Day", "Week", "Month"].map((view) => `<button class="view-button" data-span="${view}" aria-pressed="${view === span}">${view === "Week" && narrow ? "3 days" : view}</button>`).join("")}
         </div>
         <div class="calendar-views"><button class="view-button calendar-now" data-move="0" aria-label="${current}" title="${current}">Now</button></div>
       </div>
@@ -1645,7 +1647,7 @@ function moveDate(direction) {
   else if (ui.span === "Month") {
     const d = parseDay(ui.day);
     ui.day = isoDate(new Date(d.getFullYear(), d.getMonth() + direction, 1));
-  } else ui.day = addDays(ui.day, direction * (ui.span === "Week" ? 7 : 1));
+  } else ui.day = addDays(ui.day, direction * (ui.span === "Week" ? (matchMedia("(max-width: 600px)").matches ? 3 : 7) : 1));
   render();
 }
 
@@ -2024,24 +2026,44 @@ function drawTimeline(box, days, windows, blocks, plans, headsAbove = false) {
           const length = focusText(b.end - b.start);
           // A break keeps its real size. Only a break tall enough for a line of text is labelled and kept clear of
           // the block's title; a short one is a thin band at its real time (details in its tooltip).
+          // A break never covers the block's title or time. In Week, or when it is short, it is a narrow mark on the
+          // block's right edge at its real time and length (details in its tooltip). In Day a long break is labelled.
           const real = yOf(b.end - begin) - yOf(b.start - begin);
-          const roomy = real >= 20;
-          const top = roomy ? Math.max(displayTop + (height < 40 ? 22 : 40), yOf(b.start - begin)) : Math.max(displayTop + 2, yOf(b.start - begin));
-          const bottom = Math.min(displayTop + height - 2, Math.max(yOf(b.end - begin), top + 4));
-          if (bottom - top >= 3) parts.push(`<div class="break-block inner ${bottom - top < 20 ? "thin" : ""}" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
-            style="left:${left + 6}px;width:${w - 12}px;top:${top}px;height:${bottom - top}px;background:${calmBreak(cat.color)};border-color:transparent;color:var(--ink)">${bottom - top < 20 ? "" : `Break ${length} · ${when}`}</div>`);
+          const labelled = days.length === 1 && real >= 20 && w >= 160;
+          if (labelled) {
+            const top = Math.max(displayTop + (height < 40 ? 22 : 40), yOf(b.start - begin));
+            const bottom = Math.min(displayTop + height - 2, yOf(b.end - begin));
+            if (bottom - top >= 20) {
+              parts.push(`<div class="break-block inner" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
+                style="left:${left + 6}px;width:${w - 12}px;top:${top}px;height:${bottom - top}px;background:${calmBreak(cat.color)};border-color:transparent;color:var(--ink)">Break ${length} · ${when}</div>`);
+              continue;
+            }
+          }
+          const top = Math.max(displayTop + 1, yOf(b.start - begin));
+          const bottom = Math.min(displayTop + height - 1, Math.max(yOf(b.end - begin), top + 3));
+          if (bottom > top) parts.push(`<div class="break-block inner mark" data-edit="${esc(row.id)}" title="Break · ${when} · ${length}"
+            style="left:${left + w - 7}px;width:5px;top:${top}px;height:${bottom - top}px;background:${darker(cat.color, 0.35)}"></div>`);
         }
       });
     }
     // Give overlapping display blocks separate lanes, including closely spaced short sessions.
     events.sort((a, b) => a.top - b.top || b.height - a.height);
-    // When only the minimum height makes two blocks touch, the later one moves down instead of being squeezed beside it.
+    // When only the minimum height makes two blocks touch: the later one moves down by at most one line, and never
+    // because the one before it was moved (so times never drift); otherwise the earlier one is trimmed to end where
+    // the next begins. Only if neither fits do they sit side by side.
     for (let n = 1; n < events.length; n++) {
       const [before, event] = [events[n - 1], events[n]];
       if (event.realTop >= before.realBottom - 0.5 && event.top < before.bottom) {
         const shift = before.bottom - event.top;
-        event.top += shift;
-        event.bottom += shift;
+        const room = event.top - before.top;
+        if (!before.moved && shift <= 24) {
+          event.top += shift;
+          event.bottom += shift;
+          event.moved = true;
+        } else if (room >= 14) {
+          before.height = room;
+          before.bottom = event.top;
+        }
       }
     }
     for (let first = 0; first < events.length;) {
@@ -2825,6 +2847,9 @@ window.addEventListener("storage", (e) => {
   // Another tab changed the data: load it so two tabs never overwrite each other.
   if (e.key === KEY) { timer.data = normalize(store.load()); tracking = startTracking(timer.data); render(); }
 });
+
+// The phone app: installing the site adds it to the home screen; this keeps its files for use without internet.
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 
 render();
 keepAwake();

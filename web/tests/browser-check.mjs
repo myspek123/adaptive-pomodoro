@@ -739,6 +739,10 @@ check(await run(`(() => { const lines = [...document.querySelectorAll(".timeline
 check(await run(`document.querySelectorAll(".due-grid .due-head").length === 7 && !document.querySelector(".timeline .day-head")`),
   "the day names show once, above the deadlines");
 await shot("20-week-deadlines");
+check(await run(`(() => { const block = [...document.querySelectorAll(".timeline .block")].find((x) => x.title.includes("Math homework"));
+  const lines = Object.fromEntries([...document.querySelectorAll(".timeline .time")].map((t) => [t.textContent, parseFloat(t.style.top) + 9]));
+  const top = parseFloat(block.style.top), expected = lines["08:00"] + (lines["09:00"] - lines["08:00"]) * 10 / 60;
+  return Math.abs(top - expected) < 4; })()`), "in Week a block starts at its real time even after a cluster of short blocks");
 check(await run(`(() => { const lab = pomodoro.timer.data.tasks.find((t) => t.name === "Lab Report"); pomodoro.ui.day = lab.due; pomodoro.render();
   const chip = [...document.querySelectorAll(".due-grid .due-chip")].find((c) => c.textContent.includes("Lab Report"));
   return lab.done && lab.due < pomodoro.timer.data.tasks.find((t) => t.name === "Bibliography").due && chip?.querySelector(".chip-check").checked; })()`),
