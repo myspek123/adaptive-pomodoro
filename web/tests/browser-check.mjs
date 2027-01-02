@@ -110,6 +110,14 @@ check(await run(`[...document.querySelectorAll(".sections [data-section]")].map(
   === "Timer,Subjects & categories,Appearance,Alerts,Goals,History,Insights,Data", "Settings sections are in the requested order");
 await run(`document.querySelector('[data-section="Data"]').click();`);
 check(await run(`!document.querySelector("#settings-tool [data-list]")`), "Data no longer holds subjects and categories");
+check(await run(`(() => {
+  const version = document.querySelector(".settings-version");
+  const heading = document.querySelector(".settings-heading");
+  const script = document.querySelector('script[type="module"]');
+  return version.textContent === "Version " + new URL(script.src).searchParams.get("v")
+    && Math.abs(heading.getBoundingClientRect().right - version.getBoundingClientRect().right) < 1;
+})()`), "Settings keeps the loaded release number at the top right in Data");
+await shot("settings-version");
 await run(`document.querySelector('[data-section="Subjects & categories"]').click();
   document.querySelector('[data-list="subjects"] [data-add]').click(); document.querySelector("#f-name").value = "Science";
   document.querySelector('dialog button[value="save"]').click();`);
@@ -964,6 +972,12 @@ check(await run(`(() => {
     && row.getBoundingClientRect().right <= innerWidth;
 })()`), "phone task and subtask names each have a fixed start, with subjects on main tasks only");
 await shot("10-phone-tasks");
+await run(`pomodoro.navigate("Settings"); document.querySelector('[data-section="Appearance"]').click()`);
+check(await run(`(() => {
+  const version = document.querySelector(".settings-version");
+  return version.getBoundingClientRect().right <= innerWidth && version.getBoundingClientRect().height > 0;
+})()`), "version stays visible in mobile Settings");
+await shot("11-phone-settings-version");
 check(errors.length === 0, `no browser errors${errors.length ? ": " + errors.join(" | ") : ""}`);
 ws.close();
 chrome.kill();

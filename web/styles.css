@@ -125,6 +125,8 @@ select.field option { background: var(--bg); color: var(--ink); }
 .tile .m { font-size: max(14px, .875rem); }
 
 /* Settings */
+.settings-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.settings-version { color: var(--muted); font-size: max(14px, .875rem); white-space: nowrap; }
 .settings { display: grid; grid-template-columns: 200px 1fr; gap: 20px; }
 .sections { background: var(--panel); border-radius: 10px; padding: 8px; align-self: start; }
 .sections button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 11px 12px;

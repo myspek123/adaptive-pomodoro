@@ -7,6 +7,8 @@ import { playAlert, unlockAudio } from "./sound.js";
 import { dedupeFirstSync, DEVICE_SETTINGS, merge, restoreMine, stampAll, stampChanges, startTracking } from "./sync.js";
 import { dueLabel, longDate, notionTasks, sortTasks, taskGroups, TYPE_COLORS, TYPE_ORDER } from "./tasks.js";
 
+// Bump this label and the asset version in index.html for each release.
+const APP_VERSION = "1";
 const KEY = "adaptive-pomodoro";
 const FONTS = {
   Book: '"Times New Roman", Times, serif',
@@ -2556,7 +2558,8 @@ function settingsView() {
   };
   const tools = { "Subjects & categories": listsView, History: historyView, Insights: insightsView, Data: dataView };
   const order = ["Timer", "Subjects & categories", "Appearance", "Alerts", "Goals", "History", "Insights", "Data"];
-  main.innerHTML = `<h1>Settings</h1><div class="settings">
+  main.innerHTML = `<div class="settings-heading"><h1>Settings</h1>
+    <span class="settings-version">Version ${APP_VERSION}</span></div><div class="settings">
     <nav class="sections" aria-label="Settings">${order.map((n) =>
       `<button data-section="${n}">${n}</button>`).join("")}</nav>
     <form id="settings-form"><div class="errors" id="errors" style="color:#ffb4a8"></div>
